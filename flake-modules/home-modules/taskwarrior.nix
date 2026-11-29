@@ -153,7 +153,68 @@
         ${afterHelperPy}
 
         RECONCILE_AFTER = ${if suiteCfg.afterReconcile then "True" else "False"}
+        STAMP_NEXT_TOP_N = ${toString suiteCfg.stampNextTopN}
         TASK_BIN = ${builtins.toJSON taskBin}
+
+        def reconcile_next_top_n(env: dict, top_n: int) -> bool:
+            if top_n <= 0:
+                return False
+            exp = subprocess.run(
+                [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing",
+                 "rc.urgency.user.tag.next.coefficient=0.0",
+                 "status:pending", "-WAITING", "export"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if exp.returncode != 0:
+                return False
+            active = json.loads(exp.stdout) if exp.stdout.strip() else []
+            active.sort(key=lambda t: (-float(t.get("urgency", 0.0)), t.get("entry", ""), t.get("uuid", "")))
+            desired = {t["uuid"] for t in active[:top_n] if t.get("uuid")}
+
+            # Also find any pending/waiting task currently carrying +next so
+            # deferred/demoted tasks have -next stripped cleanly.
+            cur_exp = subprocess.run(
+                [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing",
+                 "status:pending", "+next", "export"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if cur_exp.returncode != 0:
+                return False
+            cur_tasks = json.loads(cur_exp.stdout) if cur_exp.stdout.strip() else []
+            current = {t["uuid"] for t in cur_tasks if t.get("uuid")}
+
+            to_remove = sorted(current - desired)
+            to_add = sorted(desired - current)
+            if not to_remove and not to_add:
+                return False
+
+            for u in to_remove:
+                subprocess.run(
+                    [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing", "rc.confirmation=off",
+                     f"uuid:{u}", "modify", "-next"],
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=30,
+                )
+            for u in to_add:
+                subprocess.run(
+                    [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing", "rc.confirmation=off",
+                     f"uuid:{u}", "modify", "+next"],
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=30,
+                )
+            return True
 
         def reconcile_after_tasks(env: dict) -> bool:
             exp = subprocess.run(
@@ -229,7 +290,12 @@
                 )
                 if res.returncode == 0:
                     stamp_path.touch(exist_ok=True)
+                    reconciled = False
                     if RECONCILE_AFTER and reconcile_after_tasks(env):
+                        reconciled = True
+                    if STAMP_NEXT_TOP_N > 0 and reconcile_next_top_n(env, STAMP_NEXT_TOP_N):
+                        reconciled = True
+                    if reconciled:
                         subprocess.run(
                             [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing", "sync"],
                             env=env,
@@ -304,6 +370,12 @@
           description = "Reconcile completed `after:` tasks lacking `after_spawned` during background sync (enable on always-on host e.g. hierro to handle hookless clients like Fatto)";
         };
 
+        stampNextTopN = lib.mkOption {
+          type = lib.types.ints.unsigned;
+          default = 0;
+          description = "Tag only the top N non-waiting pending tasks (ranked by your custom urgency polynomial) with +next so stock-weight mobile clients like Fatto float them to the top (enable on one always-on host e.g. hierro)";
+        };
+
         vit = {
           enable = lib.mkOption {
             type = lib.types.bool;
@@ -366,6 +438,10 @@
             # 2. Manual 'urgent' flag for sudden fires with no calendar date ("+urg")
             urgency.user.tag.urg.coefficient=6.0
             urgency.tags.coefficient=0.0
+            # Neutralize +next on desktop/server so our mobile top-N +next stamper
+            # floats those tasks in Fatto (+15.0 default) without feedback-locking
+            # our own polynomial.
+            urgency.user.tag.next.coefficient=0.0
 
             # 3. Anti-staleness drift (0 -> 5.0 over 90 days)
             urgency.age.coefficient=5.0
