@@ -287,24 +287,6 @@ in {
 
         # Quadlet container definitions
         virtualisation.quadlet.containers = {
-          # Uptime Kuma - Monitoring
-          uptime-kuma = {
-            autoStart = true;
-            containerConfig = {
-              image = "docker.io/louislam/uptime-kuma:latest";
-              publishPorts = [ "3344:3001" ];
-              volumes = [
-                "/var/lib/uptime-kuma:/app/data:rw"
-              ];
-              autoUpdate = "registry";
-              logDriver = "journald";
-            };
-            serviceConfig = {
-              Restart = "always";
-              RestartSec = "900";
-            };
-          };
-
           # Restic REST Server
           restic-rest-server = {
             autoStart = true;
@@ -481,7 +463,6 @@ in {
       # System-level setup for utils-podman user
       systemd.tmpfiles.rules = [
         "d /run/user/13107 0700 utils-podman utils-podman -"
-        "d /var/lib/uptime-kuma 0755 utils-podman utils-podman -"
         "d /var/lib/restic 0755 utils-podman utils-podman -"
         "d /var/lib/ollama 0755 utils-podman utils-podman -"
         "d /var/lib/open-webui 0755 utils-podman utils-podman -"

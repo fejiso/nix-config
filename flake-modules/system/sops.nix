@@ -56,11 +56,6 @@ in
         mode = "0444";
       };
 
-      kuma-disk-maintenance-push-url = {
-        sopsFile = "${inputs.private}/secrets/kuma.yaml";
-        key = "disk_maintenance_push_url";
-      };
-
       paperless-secret-key = {
         sopsFile = "${inputs.private}/secrets/paperless.yaml";
         key = "secret_key";

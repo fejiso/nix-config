@@ -329,11 +329,11 @@
 
   # Open NFS ports in firewall
   networking.firewall = {
-    allowedTCPPorts = [ 2049 111 20048 8102 8002 44302 8003 44303 3002 4743 8096 8080 8989 7878 8686 9696 5299 8081 8112 3344 8000 8010 11434 3003 8084 6080 8188 29999 30000 30001 30002 30003 30004 30005 30006 30007 30008 30009 ];
+    allowedTCPPorts = [ 2049 111 20048 8102 8002 44302 8003 44303 3002 4743 8096 8080 8989 7878 8686 9696 5299 8081 8112 8000 8010 11434 3003 8084 6080 8188 29999 30000 30001 30002 30003 30004 30005 30006 30007 30008 30009 ];
     allowedUDPPorts = [ 2049 111 20048 ];
   };
 
-  # User for utility services (uptime-kuma, restic, etc)
+  # User for utility services (restic, ollama, paperless, etc)
   users.users.utils-podman = {
     isSystemUser = true;
     group = "utils-podman";
