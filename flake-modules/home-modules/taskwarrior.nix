@@ -19,66 +19,170 @@
         exec ${pkgs.python3}/bin/python3 ${suiteCfg.timewarrior.package}/share/doc/timew/ext/on-modify.timewarrior "$@"
       '';
 
+      # Shared Python helper for completion-relative recurrence (`after:<duration>`):
+      # - Parses ISO-8601 durations (Taskwarrior `duration` UDA format, e.g. P7D, PT12H)
+      #   with `task calc` fallback.
+      # - Derives a deterministic child UUID (`uuid5`) from the completed parent's UUID
+      #   so concurrent desktop + server reconciliation can NEVER create duplicates.
+      # - Sets both `wait` and `entry` to `base_utc + after` so the clone stays hidden
+      #   (-WAITING) for the full duration and enters `task next` at age zero.
+      afterHelperPy = ''
+        import datetime, json, os, re, subprocess, uuid
+
+        DROP_FIELDS = {
+            "id", "uuid", "status", "entry", "modified", "end", "start", "urgency",
+            "wait", "scheduled", "due", "until", "depends", "annotations",
+            "recur", "parent", "mask", "imask", "after_spawned",
+        }
+        ISO_DUR_RE = re.compile(
+            r"^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?"
+            r"(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$"
+        )
+
+        def child_uuid_for(parent_uuid: str) -> str:
+            return str(uuid.uuid5(uuid.NAMESPACE_URL, f"taskwarrior-after:{parent_uuid}"))
+
+        def parse_tw_utc(ts: str) -> datetime.datetime:
+            return datetime.datetime.strptime(ts, "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
+
+        def compute_wait_utc(task_bin: str, base_dt: datetime.datetime, after_str: str, env: dict) -> datetime.datetime:
+            m = ISO_DUR_RE.match(after_str.strip())
+            if m and any(m.groups()):
+                y, mo, w, d, h, mi, s = (int(x or 0) for x in m.groups())
+                delta = datetime.timedelta(
+                    days=y * 365 + mo * 30 + w * 7 + d,
+                    hours=h,
+                    minutes=mi,
+                    seconds=s,
+                )
+                return base_dt + delta
+            utc_env = env.copy()
+            utc_env["TZ"] = "UTC"
+            calc = subprocess.run(
+                [task_bin, "rc.hooks=off", "rc.verbose=nothing", "calc", f"now+{after_str}"],
+                env=utc_env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return datetime.datetime.fromisoformat(calc.stdout.strip()).replace(tzinfo=datetime.timezone.utc)
+
+        def task_exists(task_bin: str, target_uuid: str, env: dict) -> bool:
+            r = subprocess.run(
+                [task_bin, "rc.hooks=off", "rc.verbose=nothing", f"uuid:{target_uuid}", "count"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            return r.returncode == 0 and r.stdout.strip().isdigit() and int(r.stdout.strip()) > 0
+
+        def spawn_after_clone(task_bin: str, parent: dict, env: dict) -> tuple[str, datetime.datetime]:
+            parent_uuid = parent["uuid"]
+            after_str = parent["after"]
+            new_uuid = child_uuid_for(parent_uuid)
+            base_dt = (
+                parse_tw_utc(parent["end"])
+                if parent.get("end")
+                else datetime.datetime.now(datetime.timezone.utc)
+            )
+            wait_dt = compute_wait_utc(task_bin, base_dt, after_str, env)
+            wait_utc = wait_dt.strftime("%Y%m%dT%H%M%SZ")
+            if not task_exists(task_bin, new_uuid, env):
+                clone = {k: v for k, v in parent.items() if k not in DROP_FIELDS}
+                clone["uuid"] = new_uuid
+                clone["status"] = "pending"
+                clone["entry"] = wait_utc
+                clone["wait"] = wait_utc
+                res = subprocess.run(
+                    [task_bin, "rc.hooks=off", "rc.verbose=nothing", "import", "-"],
+                    input=json.dumps(clone),
+                    env=env,
+                    text=True,
+                    capture_output=True,
+                )
+                if res.returncode != 0:
+                    raise RuntimeError(res.stderr.strip() or f"task import exited {res.returncode}")
+            return new_uuid, wait_dt
+      '';
+
       # Completion-relative recurrence hook ("repeat X after completion"):
       # when a task with `after:<duration>` (e.g. `after:7d`) transitions to
-      # `completed`, clones a fresh pending copy with `wait = entry = now+<after>`.
-      # It stays invisible (-WAITING) for the full duration and then enters the
-      # queue at age zero (no overdue pileups if you miss a cycle).
+      # `completed`, clones a fresh pending copy with `wait = entry = now+<after>`
+      # and stamps `after_spawned=<child_uuid>` on the completed parent so
+      # server-side reconciliation (for Fatto/Android) skips it cleanly.
       afterHook = pkgs.writeScript "on-modify.after" ''
         #!${pkgs.python3}/bin/python3
-        import datetime, json, os, subprocess, sys
+        import sys
+        ${afterHelperPy}
 
         orig = json.loads(sys.stdin.readline())
         mod = json.loads(sys.stdin.readline())
-        print(json.dumps(mod))
 
         after = mod.get("after")
-        if not after or orig.get("status") == "completed" or mod.get("status") != "completed":
+        if (
+            not after
+            or mod.get("after_spawned")
+            or orig.get("status") == "completed"
+            or mod.get("status") != "completed"
+        ):
+            print(json.dumps(mod))
             sys.exit(0)
 
-        utc_env = os.environ.copy()
-        utc_env["TZ"] = "UTC"
-        calc = subprocess.run(
-            [${builtins.toJSON taskBin}, "rc.hooks=off", "rc.verbose=nothing", "calc", f"now+{after}"],
-            env=utc_env,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        wait_utc_dt = datetime.datetime.fromisoformat(calc.stdout.strip()).replace(tzinfo=datetime.timezone.utc)
-        wait_utc = wait_utc_dt.strftime("%Y%m%dT%H%M%SZ")
+        try:
+            new_uuid, wait_dt = spawn_after_clone(${builtins.toJSON taskBin}, mod, os.environ.copy())
+        except Exception as exc:
+            print(json.dumps(mod))
+            print(f"on-modify.after: failed to clone task: {exc}", file=sys.stderr)
+            sys.exit(1)
 
-        drop = {
-            "id", "uuid", "status", "entry", "modified", "end", "start", "urgency",
-            "wait", "scheduled", "due", "until", "depends", "annotations",
-            "recur", "parent", "mask", "imask",
-        }
-        clone = {k: v for k, v in mod.items() if k not in drop}
-        clone["status"] = "pending"
-        clone["entry"] = wait_utc
-        clone["wait"] = wait_utc
-
-        res = subprocess.run(
-            [${builtins.toJSON taskBin}, "rc.hooks=off", "rc.verbose=nothing", "import", "-"],
-            input=json.dumps(clone),
-            text=True,
-            capture_output=True,
-        )
-        if res.returncode != 0:
-            print(f"on-modify.after: failed to clone task: {res.stderr.strip()}", file=sys.stderr)
-            sys.exit(res.returncode)
-
-        desc = clone.get("description", "")
-        local_str = wait_utc_dt.astimezone().strftime("%Y-%m-%d %H:%M")
+        mod["after_spawned"] = new_uuid
+        print(json.dumps(mod))
+        desc = mod.get("description", "")
+        local_str = wait_dt.astimezone().strftime("%Y-%m-%d %H:%M")
         print(f"Scheduled next '{desc}' after {after} (hidden until {local_str}).")
       '';
 
       # Cross-platform (Linux + macOS) detached sync worker using fcntl.flock so
       # concurrent `task`/`vit` invocations never race on TaskChampion's SQLite
-      # lock, and `rc.hooks=off` prevents hook recursion.
+      # lock, and `rc.hooks=off` prevents hook recursion. When `afterReconcile`
+      # is enabled (e.g. on always-on hierro), also reconciles `after:` tasks
+      # completed on hookless mobile clients like Fatto (Android).
       syncWorker = pkgs.writeScript "taskwarrior-autosync-worker" ''
         #!${pkgs.python3}/bin/python3
-        import fcntl, os, pathlib, subprocess, sys, time
+        import fcntl, pathlib, sys, time
+        ${afterHelperPy}
+
+        RECONCILE_AFTER = ${if suiteCfg.afterReconcile then "True" else "False"}
+        TASK_BIN = ${builtins.toJSON taskBin}
+
+        def reconcile_after_tasks(env: dict) -> bool:
+            exp = subprocess.run(
+                [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing",
+                 "status:completed", "after.any:", "after_spawned.none:", "export"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if exp.returncode != 0 or not exp.stdout.strip():
+                return False
+            tasks = json.loads(exp.stdout)
+            changed = False
+            for t in tasks:
+                if not t.get("after") or not t.get("uuid") or t.get("after_spawned"):
+                    continue
+                new_uuid, _ = spawn_after_clone(TASK_BIN, t, env)
+                subprocess.run(
+                    [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing", "rc.confirmation=off",
+                     f"uuid:{t['uuid']}", "modify", f"after_spawned:{new_uuid}"],
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=30,
+                )
+                changed = True
+            return changed
 
         has_changes = len(sys.argv) > 1 and sys.argv[1] == "1"
         delay = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
@@ -116,7 +220,7 @@
                 if had_dirty:
                     dirty_path.unlink(missing_ok=True)
                 res = subprocess.run(
-                    [${builtins.toJSON taskBin}, "rc.hooks=off", "rc.verbose=nothing", "sync"],
+                    [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing", "sync"],
                     env=env,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
@@ -125,6 +229,15 @@
                 )
                 if res.returncode == 0:
                     stamp_path.touch(exist_ok=True)
+                    if RECONCILE_AFTER and reconcile_after_tasks(env):
+                        subprocess.run(
+                            [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing", "sync"],
+                            env=env,
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=60,
+                        )
                 if not dirty_path.exists():
                     break
                 time.sleep(0.5)
@@ -183,6 +296,12 @@
           type = lib.types.bool;
           default = true;
           description = "Auto-sync in the background via on-exit hook (immediate on writes, throttled on reads) + periodic timer";
+        };
+
+        afterReconcile = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Reconcile completed `after:` tasks lacking `after_spawned` during background sync (enable on always-on host e.g. hierro to handle hookless clients like Fatto)";
         };
 
         vit = {
@@ -261,6 +380,8 @@
             # --- COMPLETION-RELATIVE RECURRENCE ("repeat X after completion") ---
             uda.after.type=duration
             uda.after.label=After
+            uda.after_spawned.type=string
+            uda.after_spawned.label=Spawned
 
             # Sync credentials (sync.server.client_id + sync.encryption_secret),
             # rendered from sops-nix when private/secrets/taskwarrior.yaml exists.

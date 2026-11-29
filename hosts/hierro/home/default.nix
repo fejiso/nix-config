@@ -14,4 +14,12 @@
     port = 3004;
     spaceDir = "/home/z-247/dev/silverbullet";
   };
+
+  # Always-on TaskChampion client on hierro: sync directly over loopback and
+  # reconcile `after:<duration>` chores completed on hookless mobile clients
+  # like Fatto (Android) every 2 minutes via taskwarrior-sync.timer.
+  programs.taskwarrior-suite = {
+    syncServerUrl = "http://127.0.0.1:10222";
+    afterReconcile = true;
+  };
 }
