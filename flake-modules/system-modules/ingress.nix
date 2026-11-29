@@ -65,6 +65,7 @@ let
         recommendedTlsSettings = tls;
         recommendedBrotliSettings = true;
         recommendedGzipSettings = true;
+        clientMaxBodySize = "100m";
         additionalModules = [ pkgs.nginxModules.vts ];
         defaultHTTPListenPort = httpPort;
 
@@ -92,29 +93,46 @@ let
                 extraConfig = lib.optionalString svc.sso ''
                   auth_request /authelia;
                   auth_request_set $redirection_url $upstream_http_location;
+                  auth_request_set $authelia_cookie $upstream_http_set_cookie;
                   auth_request_set $user $upstream_http_remote_user;
                   auth_request_set $groups $upstream_http_remote_groups;
                   auth_request_set $name $upstream_http_remote_name;
                   auth_request_set $email $upstream_http_remote_email;
+                  add_header Set-Cookie $authelia_cookie;
                   proxy_set_header Remote-User $user;
                   proxy_set_header Remote-Groups $groups;
                   proxy_set_header Remote-Name $name;
                   proxy_set_header Remote-Email $email;
-                  error_page 401 =302 $redirection_url;
+                  # Use a named location for variable redirects: nginx treats
+                  # `error_page 401 =302 $var` as an internal URI (causing a
+                  # redirect cycle -> 500) unless the literal string starts with
+                  # http:// or https://.
+                  error_page 401 = @authelia_redirect;
                 '';
               };
             } // lib.optionalAttrs svc.sso {
               # Authelia authz endpoint (4.38+ auth-request variant).
+              # Host and X-Forwarded-* are already injected by
+              # recommendedProxySettings; avoid duplicating them here.
               "= /authelia" = {
                 proxyPass = "http://${autheliaAuthz}/api/authz/auth-request";
                 extraConfig = ''
                   internal;
-                  proxy_set_header Host $host;
                   proxy_set_header X-Original-Method $request_method;
                   proxy_set_header X-Original-URL $scheme://$http_host$request_uri;
-                  proxy_set_header X-Forwarded-For $remote_addr;
                   proxy_set_header Content-Length "";
                   proxy_pass_request_body off;
+                  proxy_buffer_size 128k;
+                  proxy_buffers 4 256k;
+                  proxy_busy_buffers_size 256k;
+                '';
+              };
+              "@authelia_redirect" = {
+                extraConfig = ''
+                  if ($redirection_url) {
+                    return 302 $redirection_url;
+                  }
+                  return 401;
                 '';
               };
             };
@@ -203,40 +221,33 @@ let
 
 in
 {
-  # Public ingress (butthead). Listens on 8003/44303 — nginx-proxy-manager
-  # keeps 8002/44302 and stays the live ingress until the router forwards
-  # are flipped manually.
+  # Public ingress (butthead). Listens on 8002/44302 (replacing
+  # nginx-proxy-manager on the ports the home router already forwards 80/443 to).
   flake.modules.nixos.ingress-public = { config, ... }: {
     imports = [
       (mkIngress {
         selfHost = "butthead";
         domainAttr = "domain";
         tls = true;
-        httpPort = 8003;
-        httpsPort = 44303;
+        httpPort = 8002;
+        httpsPort = 44302;
         matrixPort = 8428;
       })
     ];
 
-    # Let's Encrypt per-vhost certs via HTTP-01. DNS (A records, LAN
-    # resolution) is managed by the home router — there is no DNS API, so no
-    # wildcard cert. Challenges only reach nginx after the router flip
-    # (80 -> 8003); before that nginx serves the acme module's self-signed
-    # fallback certs.
+    # Production Let's Encrypt per-vhost certs via HTTP-01 (router forwards
+    # external 80/443 -> butthead 8002/44302).
     security.acme = {
       acceptTerms = true;
       defaults.email = loadDomains.acmeEmail;
-      # Bring-up: staging endpoint to avoid production rate limits while
-      # validating. Remove once issuance succeeds post-flip.
-      defaults.server = "https://acme-staging-v02.api.letsencrypt.org/directory";
       # All certs feed nginx; renewals reload it without dropping connections.
       defaults.reloadServices = [ "nginx" ];
       defaults.group = "nginx";
     };
 
-    # Ingress ports (LAN/mesh-reachable; router forwards land here only
-    # after the manual flip). 8428 = blinkenlights matrix endpoint (LAN).
-    networking.firewall.allowedTCPPorts = [ 8003 44303 8428 ];
+    # Ingress ports (8002/44302 forwarded from router 80/443; 8428 = blinkenlights
+    # matrix endpoint on LAN).
+    networking.firewall.allowedTCPPorts = [ 8002 44302 8428 ];
   };
 
 

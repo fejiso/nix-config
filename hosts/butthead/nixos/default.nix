@@ -41,8 +41,8 @@
   # Tiered SSD/HDD media storage (mergerfs + SnapRAID + ssd-migrate)
   services.media-storage.enable = true;
 
-  # Nginx Proxy Manager (rootless podman)
-  services.nginx-proxy-manager.enable = true;
+  # Nginx Proxy Manager (retired — declarative nginx ingress-public now serves 8002/44302)
+  services.nginx-proxy-manager.enable = false;
 
   # Home Assistant OS VM
   services.haos-vm.enable = true;
@@ -202,7 +202,7 @@
   # generator until reboot.
   hardware.nvidia-container-toolkit.enable = true;
   systemd.services.nvidia-container-toolkit-cdi-generator.restartIfChanged = false;
-  environment.etc."systemd/system/nvidia-container-toolkit-cdi-generator.service.d/live-switch-guard.conf".text =
+  systemd.units."nvidia-container-toolkit-cdi-generator.service.d/live-switch-guard.conf".text =
     let
       wrapper = pkgs.writeShellScript "nvidia-cdi-live-switch-wrapper" ''
         set -euo pipefail

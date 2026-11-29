@@ -81,19 +81,8 @@ in
     key = "encryption_key";
   };
 
-  # Public vhost. Wildcard listen (like the backup-ingress vhosts) so all
-  # vhosts share the same sockets and server_name routing decides; the
-  # ingress-mesh catch-all rejects unknown Host/SNI. Listens on 80 for ACME
-  # HTTP-01 + redirect (forceSSL), 443 for the real thing.
-  services.nginx.virtualHosts."n8n.${domain}" = {
-    forceSSL = true;
-    enableACME = true;
-    locations."/" = {
-      proxyPass = "http://127.0.0.1:5678";
-      proxyWebsockets = true;
-    };
-  };
-
+  # Public vhost (n8n.<meshDomain> on hierro + n8n.<domain> on butthead) is
+  # generated from flake-modules/fleet-services.nix by ingress-mesh/ingress-public.
   # 80/443 public (n8n + backup-ingress vhosts). ACME defaults (production
   # LE) live in the ingress-mesh module.
   # 5678 mesh-only, for the Gatus health check and direct mesh access.

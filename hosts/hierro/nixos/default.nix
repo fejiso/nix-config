@@ -161,18 +161,6 @@
       };
     };
 
-  services.nginx.virtualHosts."taskchampion.${(import "${inputs.private}/ingress-domains.nix").meshDomain}" = {
-    forceSSL = true;
-    enableACME = true;
-    locations."/" = {
-      proxyPass = "http://127.0.0.1:10222";
-      extraConfig = ''
-        # Periodic TaskChampion snapshots can exceed nginx's 1M default.
-        client_max_body_size 100M;
-      '';
-    };
-  };
-
   # Hourly flake builder — builds all host closures so nix-serve can distribute them
   systemd.services.nix-builder = {
     description = "Build all NixOS host configurations from flake";

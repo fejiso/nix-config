@@ -628,11 +628,11 @@
     "private": {
       "flake": false,
       "locked": {
-        "lastModified": 1795953147,
-        "narHash": "sha256-EnRJwTo0Isij10Sif3F4JDw6tE6emn8QPeMcAEUoqNg=",
+        "lastModified": 1795956887,
+        "narHash": "sha256-pI6QMIpZ5SsM63uIoqQK3O/mO5khW1EOnoEp/7Ij4r4=",
         "ref": "refs/heads/master",
-        "rev": "446e7160b7101cebdfbee68f332d99be98eb7853",
-        "revCount": 65,
+        "rev": "a857a1f553f763e5aabc24338df4894af0edbdb5",
+        "revCount": 68,
         "type": "git",
         "url": "ssh://git@github.com/fejiso/nix-config-private.git"
       },

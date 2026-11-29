@@ -24,6 +24,7 @@
     home.sessionVariables = {
       GNUPGHOME = "${config.home.homeDirectory}/.gnupg";
       OPENCODE_ENABLE_EXA = "1";
+      SOPS_AGE_KEY_FILE = config.sops.age.keyFile;
     };
 
     # Skip user sops-nix activation cleanly on freshly bootstrapped / edge hosts

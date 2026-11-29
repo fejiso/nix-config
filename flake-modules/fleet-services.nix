@@ -60,21 +60,15 @@
     kopia          = { host = "butthead"; port = 51515; group = "Infra"; description = "Backup server"; scheme = "https"; };
     homepage       = { host = "butthead"; port = 3002;  group = "Infra"; description = "Dashboard"; };
     restic-rest    = { host = "butthead"; port = 8000;  group = "Infra"; description = "Restic REST server"; };
-    # sso = false: HAOS mobile app + webhook endpoints.
-    home-assistant = { host = "butthead"; port = 8123;  group = "Infra"; description = "HAOS VM"; public = true; sso = false; };
+    home-assistant = { host = "butthead"; port = 8123;  group = "Infra"; description = "HAOS VM"; };
     soundcork      = { host = "butthead"; port = 8005;  group = "Infra"; description = "Bose SoundTouch"; };
-    # sso = false: syncthing speaks its own protocol, not a browser UI.
-    syncthing-unraid = { host = "butthead"; port = 8384; group = "Infra"; description = "Syncthing"; public = true; sso = false; };
 
     # ── hierro ──────────────────────────────────────────────────────────────
     # sso = false: git over HTTP(S).
     forgejo     = { host = "hierro"; port = 3000; group = "Infra";      description = "Git (SSH :2222)"; public = true; sso = false; };
     silverbullet = { host = "hierro"; port = 3004; group = "Documents"; description = "Notes"; };
-    # Public at taskchampion.<meshDomain>, TLS terminated directly on hierro
-    # (see hosts/hierro/nixos/default.nix) — deliberately NOT `public` here,
-    # which would route it through butthead's home ingress. Returns 404 on
-    # GET /, which satisfies gatus's [STATUS] >= 200 && [STATUS] < 500 check.
-    taskchampion = { host = "hierro"; port = 10222; group = "Documents"; description = "Taskwarrior sync server"; sso = false; };
+    # sso = false: Taskwarrior 3 TaskChampion sync API (no browser SSO flow).
+    taskchampion = { host = "hierro"; port = 10222; group = "Documents"; description = "Taskwarrior sync server"; public = true; sso = false; };
     openclaw     = { host = "hierro"; port = 3080; group = "AI";         description = "AI assistant gateway"; };
     llama-hierro = { host = "hierro"; port = 8079; group = "AI";         description = "Inkling 2 Mini (llama.cpp CPU)"; healthPath = "/health"; };
 
@@ -88,10 +82,8 @@
     nats  = { host = "hierro"; port = 8222; group = "Infra"; description = "Messaging monitor"; };
     # sso = false: CLI sync API.
     atuin = { host = "hierro"; port = 8888; group = "Infra"; description = "Shell history sync"; sso = false; };
-    # Public at n8n.<meshDomain>, TLS terminated directly on hierro (see
-    # hosts/hierro/nixos/n8n.nix) — deliberately NOT `public` here, which
-    # would route it through butthead's home ingress.
-    n8n   = { host = "hierro"; port = 5678; group = "Infra"; description = "Workflow automation"; healthPath = "/healthz"; };
+    # sso = false: webhook endpoints + n8n's own login UI.
+    n8n   = { host = "hierro"; port = 5678; group = "Infra"; description = "Workflow automation"; healthPath = "/healthz"; public = true; sso = false; };
 
     owlshack-pinto  = { host = "hierro"; port = 8620; group = "Radio"; description = "MeshCore Pinto (OwlShack)"; };
     owlshack-dublin = { host = "hierro"; port = 8621; group = "Radio"; description = "MeshCore Dublin #ioi (OwlShack)"; };
