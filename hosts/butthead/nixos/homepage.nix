@@ -52,6 +52,7 @@
           { "Paperless-ngx" = { href = "http://butthead.netbird.cloud:8010"; description = "Documents"; }; }
           { "Vaultwarden" = { href = "http://butthead.netbird.cloud:4743"; description = "Passwords"; }; }
           { "Silverbullet" = { href = "http://hierro.netbird.cloud:3004"; description = "Notes"; }; }
+          { "TaskChampion" = { href = "http://hierro.netbird.cloud:10222"; description = "Taskwarrior 3 sync server"; }; }
         ];
       }
       {

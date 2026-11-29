@@ -70,6 +70,11 @@
     # sso = false: git over HTTP(S).
     forgejo     = { host = "hierro"; port = 3000; group = "Infra";      description = "Git (SSH :2222)"; public = true; sso = false; };
     silverbullet = { host = "hierro"; port = 3004; group = "Documents"; description = "Notes"; };
+    # Public at taskchampion.<meshDomain>, TLS terminated directly on hierro
+    # (see hosts/hierro/nixos/default.nix) — deliberately NOT `public` here,
+    # which would route it through butthead's home ingress. Returns 404 on
+    # GET /, which satisfies gatus's [STATUS] >= 200 && [STATUS] < 500 check.
+    taskchampion = { host = "hierro"; port = 10222; group = "Documents"; description = "Taskwarrior sync server"; sso = false; };
     openclaw     = { host = "hierro"; port = 3080; group = "AI";         description = "AI assistant gateway"; };
     llama-hierro = { host = "hierro"; port = 8079; group = "AI";         description = "Inkling 2 Mini (llama.cpp CPU)"; healthPath = "/health"; };
 

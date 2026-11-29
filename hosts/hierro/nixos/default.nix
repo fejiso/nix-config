@@ -109,7 +109,7 @@
       ExecStart = "${pkgs.systemd}/bin/loginctl enable-linger z-247";
     };
   };
-  networking.firewall.interfaces.wt0.allowedTCPPorts = [ 3004 8888 ]; # silverbullet (user service), atuin
+  networking.firewall.interfaces.wt0.allowedTCPPorts = [ 3004 8888 10222 ]; # silverbullet (user service), atuin, taskchampion
 
   # Atuin sync server for the personal fleet. Clients get the address from the
   # global default in flake-modules/home/shell.nix; only reachable on the
@@ -121,6 +121,56 @@
     # Personal single-user server; needed so each host can register its account.
     openRegistration = true;
     # Default: local postgres (database.createLocally = true).
+  };
+
+  # TaskChampion sync server for Taskwarrior 3 across the fleet + Android Fatto.
+  # Exposed publicly at https://taskchampion.<meshDomain> (TLS terminated
+  # directly on hierro via nginx + production LE, mirroring n8n.nix) and pinned
+  # strictly to the sops-managed client_id UUID via --allow-client-id.
+  services.taskchampion-sync-server = {
+    enable = true;
+    host = "0.0.0.0";
+    port = 10222;
+  };
+
+  sops.secrets.taskwarrior-client-id =
+    lib.mkIf (builtins.pathExists "${inputs.private}/secrets/taskwarrior.yaml") {
+      sopsFile = "${inputs.private}/secrets/taskwarrior.yaml";
+      key = "client_id";
+    };
+
+  systemd.services.taskchampion-sync-server =
+    let
+      tcfg = config.services.taskchampion-sync-server;
+      hasSecret = builtins.pathExists "${inputs.private}/secrets/taskwarrior.yaml";
+    in
+    lib.mkIf hasSecret {
+      after = [ "sops-nix.service" ];
+      serviceConfig = {
+        LoadCredential = [ "client-id:${config.sops.secrets.taskwarrior-client-id.path}" ];
+        ExecStart = lib.mkForce (pkgs.writeShellScript "taskchampion-sync-server-start" ''
+          set -euo pipefail
+          CLIENT_ID="$(${pkgs.coreutils}/bin/tr -d '[:space:]' < "$CREDENTIALS_DIRECTORY/client-id")"
+          exec ${lib.getExe tcfg.package} \
+            --listen "${tcfg.host}:${toString tcfg.port}" \
+            --data-dir ${lib.escapeShellArg tcfg.dataDir} \
+            --snapshot-versions ${toString tcfg.snapshot.versions} \
+            --snapshot-days ${toString tcfg.snapshot.days} \
+            --allow-client-id "$CLIENT_ID"
+        '');
+      };
+    };
+
+  services.nginx.virtualHosts."taskchampion.${(import "${inputs.private}/ingress-domains.nix").meshDomain}" = {
+    forceSSL = true;
+    enableACME = true;
+    locations."/" = {
+      proxyPass = "http://127.0.0.1:10222";
+      extraConfig = ''
+        # Periodic TaskChampion snapshots can exceed nginx's 1M default.
+        client_max_body_size 100M;
+      '';
+    };
   };
 
   # Hourly flake builder — builds all host closures so nix-serve can distribute them
