@@ -8,7 +8,8 @@
       syncSecretFile = "${inputs.private}/secrets/taskwarrior.yaml";
       hasSyncSecret = builtins.pathExists syncSecretFile;
       syncConfigPath = "${config.xdg.configHome}/task/sync.taskrc";
-      meshDomain = (import "${inputs.private}/ingress-domains.nix").meshDomain;
+      primaryDomain = (import "${inputs.private}/ingress-domains.nix").domain;
+      taskBin = "${cfg.package}/bin/task";
 
       # Wrap timewarrior's upstream hook so it is always executable, uses the
       # Nix-store python3 directly (ignoring /usr/bin/env shebang differences),
@@ -16,6 +17,152 @@
       timewHook = pkgs.writeShellScript "on-modify.timewarrior" ''
         export PATH="${lib.makeBinPath [ suiteCfg.timewarrior.package ]}:$PATH"
         exec ${pkgs.python3}/bin/python3 ${suiteCfg.timewarrior.package}/share/doc/timew/ext/on-modify.timewarrior "$@"
+      '';
+
+      # Completion-relative recurrence hook ("repeat X after completion"):
+      # when a task with `after:<duration>` (e.g. `after:7d`) transitions to
+      # `completed`, clones a fresh pending copy with `wait = entry = now+<after>`.
+      # It stays invisible (-WAITING) for the full duration and then enters the
+      # queue at age zero (no overdue pileups if you miss a cycle).
+      afterHook = pkgs.writeScript "on-modify.after" ''
+        #!${pkgs.python3}/bin/python3
+        import datetime, json, os, subprocess, sys
+
+        orig = json.loads(sys.stdin.readline())
+        mod = json.loads(sys.stdin.readline())
+        print(json.dumps(mod))
+
+        after = mod.get("after")
+        if not after or orig.get("status") == "completed" or mod.get("status") != "completed":
+            sys.exit(0)
+
+        utc_env = os.environ.copy()
+        utc_env["TZ"] = "UTC"
+        calc = subprocess.run(
+            [${builtins.toJSON taskBin}, "rc.hooks=off", "rc.verbose=nothing", "calc", f"now+{after}"],
+            env=utc_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        wait_utc_dt = datetime.datetime.fromisoformat(calc.stdout.strip()).replace(tzinfo=datetime.timezone.utc)
+        wait_utc = wait_utc_dt.strftime("%Y%m%dT%H%M%SZ")
+
+        drop = {
+            "id", "uuid", "status", "entry", "modified", "end", "start", "urgency",
+            "wait", "scheduled", "due", "until", "depends", "annotations",
+            "recur", "parent", "mask", "imask",
+        }
+        clone = {k: v for k, v in mod.items() if k not in drop}
+        clone["status"] = "pending"
+        clone["entry"] = wait_utc
+        clone["wait"] = wait_utc
+
+        res = subprocess.run(
+            [${builtins.toJSON taskBin}, "rc.hooks=off", "rc.verbose=nothing", "import", "-"],
+            input=json.dumps(clone),
+            text=True,
+            capture_output=True,
+        )
+        if res.returncode != 0:
+            print(f"on-modify.after: failed to clone task: {res.stderr.strip()}", file=sys.stderr)
+            sys.exit(res.returncode)
+
+        desc = clone.get("description", "")
+        local_str = wait_utc_dt.astimezone().strftime("%Y-%m-%d %H:%M")
+        print(f"Scheduled next '{desc}' after {after} (hidden until {local_str}).")
+      '';
+
+      # Cross-platform (Linux + macOS) detached sync worker using fcntl.flock so
+      # concurrent `task`/`vit` invocations never race on TaskChampion's SQLite
+      # lock, and `rc.hooks=off` prevents hook recursion.
+      syncWorker = pkgs.writeScript "taskwarrior-autosync-worker" ''
+        #!${pkgs.python3}/bin/python3
+        import fcntl, os, pathlib, subprocess, sys, time
+
+        has_changes = len(sys.argv) > 1 and sys.argv[1] == "1"
+        delay = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
+
+        sync_rc = pathlib.Path(${builtins.toJSON syncConfigPath})
+        if not sync_rc.is_file() or sync_rc.stat().st_size == 0:
+            sys.exit(0)
+
+        runtime_dir = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
+        uid = os.getuid()
+        lock_path = runtime_dir / f"taskwarrior-sync-{uid}.lock"
+        dirty_path = runtime_dir / f"taskwarrior-sync-{uid}.dirty"
+        stamp_path = runtime_dir / f"taskwarrior-sync-{uid}.stamp"
+
+        if has_changes:
+            dirty_path.touch(exist_ok=True)
+
+        with open(lock_path, "w") as lf:
+            try:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # Another sync is already in flight; dirty_path ensures it
+                # runs one follow-up pass if we had local writes.
+                sys.exit(0)
+
+            if delay > 0:
+                time.sleep(delay)
+
+            env = os.environ.copy()
+            env.setdefault("TASKRC", ${builtins.toJSON "${config.xdg.configHome}/task/taskrc"})
+            env.setdefault("TASKDATA", ${builtins.toJSON cfg.dataLocation})
+
+            for _ in range(3):
+                had_dirty = dirty_path.exists()
+                if had_dirty:
+                    dirty_path.unlink(missing_ok=True)
+                res = subprocess.run(
+                    [${builtins.toJSON taskBin}, "rc.hooks=off", "rc.verbose=nothing", "sync"],
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=60,
+                )
+                if res.returncode == 0:
+                    stamp_path.touch(exist_ok=True)
+                if not dirty_path.exists():
+                    break
+                time.sleep(0.5)
+      '';
+
+      # on-exit hook: drains stdin (required by Taskwarrior), returns in <5ms
+      # by detaching syncWorker with all FDs redirected so Taskwarrior exits
+      # and drops its SQLite lock before `task rc.hooks=off sync` runs.
+      # Writes push immediately; read-only commands trigger a background pull
+      # at most once every 30s so `vit` stays snappy.
+      autoSyncHook = pkgs.writeShellScript "on-exit.autosync" ''
+        # Always drain stdin so Taskwarrior doesn't hit SIGPIPE.
+        CHANGES="$(cat)"
+
+        # Never recurse on `task sync`.
+        for arg in "$@"; do
+          [ "$arg" = "command:sync" ] && exit 0
+        done
+
+        # Nothing to do if sync credentials haven't been provisioned yet.
+        [ -s ${lib.escapeShellArg syncConfigPath} ] || exit 0
+
+        HAS_CHANGES=0
+        if [ -n "$CHANGES" ]; then
+          HAS_CHANGES=1
+        else
+          STAMP="''${XDG_RUNTIME_DIR:-/tmp}/taskwarrior-sync-$(id -u).stamp"
+          if [ -f "$STAMP" ]; then
+            NOW="$(date +%s)"
+            MTIME="$(${pkgs.python3}/bin/python3 -c 'import os,sys; print(int(os.path.getmtime(sys.argv[1])))' "$STAMP" 2>/dev/null || echo 0)"
+            if [ $((NOW - MTIME)) -lt 30 ]; then
+              exit 0
+            fi
+          fi
+        fi
+
+        ${pkgs.coreutils}/bin/nohup ${syncWorker} "$HAS_CHANGES" 1 </dev/null >/dev/null 2>&1 &
+        exit 0
       '';
     in
     {
@@ -26,10 +173,16 @@
           description = "Enable the fleet Taskwarrior 3 + VIT + Timewarrior suite";
         };
 
-        syncServerOrigin = lib.mkOption {
+        syncServerUrl = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
-          default = "https://taskchampion.${meshDomain}";
-          description = "TaskChampion sync server origin URL (set null to keep local-only)";
+          default = "https://taskchampion.${primaryDomain}";
+          description = "TaskChampion sync server URL (set null to keep local-only)";
+        };
+
+        autoSync = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Auto-sync in the background via on-exit hook (immediate on writes, throttled on reads) + periodic timer";
         };
 
         vit = {
@@ -77,8 +230,8 @@
           enable = lib.mkDefault true;
           package = lib.mkDefault pkgs.taskwarrior3;
           dataLocation = lib.mkDefault "${config.xdg.dataHome}/task";
-          config = lib.optionalAttrs (suiteCfg.syncServerOrigin != null) {
-            sync.server.origin = lib.mkDefault suiteCfg.syncServerOrigin;
+          config = lib.optionalAttrs (suiteCfg.syncServerUrl != null) {
+            sync.server.url = lib.mkDefault suiteCfg.syncServerUrl;
           };
           extraConfig = ''
             # --- AXIS 1: IMPORTANCE (MoSCoW mapped to native Priority) ---
@@ -105,6 +258,10 @@
             urgency.blocked.coefficient=-8.0      # Blocked tasks sink out of sight
             urgency.waiting.coefficient=-15.0     # Deferred/recurring-future tasks stay hidden
 
+            # --- COMPLETION-RELATIVE RECURRENCE ("repeat X after completion") ---
+            uda.after.type=duration
+            uda.after.label=After
+
             # Sync credentials (sync.server.client_id + sync.encryption_secret),
             # rendered from sops-nix when private/secrets/taskwarrior.yaml exists.
             include ${syncConfigPath}
@@ -122,8 +279,39 @@
           TASKDATA = cfg.dataLocation;
         };
 
-        home.file = lib.mkIf (suiteCfg.timewarrior.enable && suiteCfg.timewarrior.enableHook) {
-          "${cfg.dataLocation}/hooks/on-modify.timewarrior".source = timewHook;
+        home.file =
+          lib.optionalAttrs (suiteCfg.timewarrior.enable && suiteCfg.timewarrior.enableHook) {
+            "${cfg.dataLocation}/hooks/on-modify.timewarrior".source = timewHook;
+          }
+          // lib.optionalAttrs (cfg.package != null) {
+            "${cfg.dataLocation}/hooks/on-modify.after".source = afterHook;
+          }
+          // lib.optionalAttrs (suiteCfg.autoSync && suiteCfg.syncServerUrl != null && cfg.package != null) {
+            "${cfg.dataLocation}/hooks/on-exit.autosync".source = autoSyncHook;
+          };
+
+        # Periodic background pull (Linux systemd user timer) so tasks added on
+        # another device / Fatto are already synced before you open `task`/`vit`.
+        systemd.user = lib.mkIf (pkgs.stdenv.hostPlatform.isLinux && suiteCfg.autoSync && suiteCfg.syncServerUrl != null && cfg.package != null) {
+          services.taskwarrior-sync = {
+            Unit = {
+              Description = "Background Taskwarrior 3 TaskChampion sync";
+              After = [ "network-online.target" ];
+            };
+            Service = {
+              Type = "oneshot";
+              ExecStart = "${syncWorker} 0 0";
+            };
+          };
+          timers.taskwarrior-sync = {
+            Unit.Description = "Periodically sync Taskwarrior 3 tasks";
+            Timer = {
+              OnBootSec = "1m";
+              OnUnitActiveSec = "2m";
+              RandomizedDelaySec = "15s";
+            };
+            Install.WantedBy = [ "timers.target" ];
+          };
         };
 
         # Render sync.server.client_id + sync.encryption_secret from sops when
