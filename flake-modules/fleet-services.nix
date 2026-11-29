@@ -76,8 +76,7 @@
     victoriametrics = { host = "hierro"; port = 8428; group = "Monitoring"; description = "Metrics DB"; healthPath = "/health"; };
     vmalert         = { host = "hierro"; port = 8880; group = "Monitoring"; description = "Alert rules"; };
     alertmanager    = { host = "hierro"; port = 9093; group = "Monitoring"; description = "Alerts"; };
-    # sso = false: keep the status page public.
-    gatus           = { host = "hierro"; port = 8080; group = "Monitoring"; description = "Uptime"; sso = false; };
+    gatus           = { host = "hierro"; port = 8080; group = "Monitoring"; description = "Uptime"; public = true; };
 
     nats  = { host = "hierro"; port = 8222; group = "Infra"; description = "Messaging monitor"; };
     # sso = false: CLI sync API.

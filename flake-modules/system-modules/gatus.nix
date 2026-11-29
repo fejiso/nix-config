@@ -44,6 +44,10 @@ in
           type = "pushover";
           description = "${svc.host}: service mesh endpoint unreachable or returned 5xx";
         }];
+      } // lib.optionalAttrs (svc.scheme == "https") {
+        # Internal mesh HTTPS services (e.g. kopia) use self-signed certs;
+        # public/mesh-ingress checks still enforce strict TLS + cert expiry.
+        client.insecure = true;
       };
       mkPublic = name: svc: {
         name = "${name}-public";
