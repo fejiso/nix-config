@@ -31,7 +31,7 @@ set -u
 BCACHEFS=/run/current-system/sw/bin/bcachefs
 FSUUID=de105d4d-df96-444c-8fdb-b616c589a422
 SYSFS=/sys/fs/bcachefs/$FSUUID
-POOL_USERS="media-podman utils-podman soundcork nginx-proxy-manager"
+POOL_USERS="media-podman utils-podman soundcork"
 SYS_SERVICES="tdarr-node-butthead_worker.service tdarr-server.service nfs-server.service nfs-mountd.service nfs-idmapd.service rpcbind.service rpcbind.socket kopia-server.service kopia-register-clients.service"
 BIND_MOUNTS="/mnt/Series /mnt/Movies /mnt/downloadtemp"
 # Static fallback for state B/C (nothing mounted to derive the list from):

@@ -2,10 +2,8 @@
 # Declarative nginx ingress, generated from the fleet.services registry
 # (flake-modules/fleet-services.nix). Two flavors sharing one builder:
 #
-#   ingress-public  (butthead): TLS termination for <sub>.<domain> with a
-#     Let's Encrypt wildcard cert (ACME DNS-01 via Namecheap), on alternate
-#     ports 8003/44303 alongside nginx-proxy-manager until the router
-#     port-forwards are flipped manually.
+#   ingress-public  (butthead): TLS termination for <sub>.<domain> (per-vhost
+#     ACME HTTP-01) on ports 8002/44302 (forwarded from router 80/443).
 #   ingress-mesh    (hierro): public BACKUP ingress for <sub>.<meshDomain> —
 #     TLS-terminated on hierro's public IPs (per-vhost ACME HTTP-01, hierro
 #     owns the IP so no router flip needed), proxying to backends over the

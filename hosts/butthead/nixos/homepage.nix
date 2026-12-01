@@ -78,7 +78,6 @@
         "Infrastructure" = [
           { "Forgejo" = { href = "http://hierro.netbird.cloud:3000"; description = "Git (SSH :2222)"; }; }
           { "Kopia" = { href = "https://butthead.netbird.cloud:51515"; description = "Backup server (HTTPS)"; }; }
-          { "Nginx Proxy Manager" = { href = "http://butthead.netbird.cloud:8102"; description = "Public ingress"; }; }
           { "NATS" = { href = "http://hierro.netbird.cloud:8222"; description = "Messaging monitor"; }; }
           { "Home Assistant" = { href = "http://butthead.netbird.cloud:8123"; description = "HAOS VM"; }; }
           { "SoundCork" = { href = "http://butthead.netbird.cloud:8005"; description = "Bose SoundTouch"; }; }

@@ -38,6 +38,33 @@
             r"^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?"
             r"(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$"
         )
+        # Tag shorthand for hookless/UDA-less mobile clients like Fatto
+        # (e.g. +after_1d, +after_3d, +after_7d, +after_2w, +after_1m, +after_3m).
+        # Tags are preserved on tasks so Fatto continues to auto-suggest them.
+        AFTER_TAG_RE = re.compile(r"^after_(\d+)(h|d|w|mo?|y)$", re.IGNORECASE)
+
+        def after_iso_from_tags(tags) -> str | None:
+            if not tags:
+                return None
+            for tag in sorted(tags):
+                m = AFTER_TAG_RE.match(tag)
+                if not m:
+                    continue
+                n = int(m.group(1))
+                if n <= 0:
+                    continue
+                unit = m.group(2).lower()
+                if unit == "h":
+                    return f"PT{n}H"
+                if unit == "d":
+                    return f"P{n}D"
+                if unit == "w":
+                    return f"P{n * 7}D"
+                if unit in ("m", "mo"):
+                    return f"P{n * 30}D"
+                if unit == "y":
+                    return f"P{n * 365}D"
+            return None
 
         def child_uuid_for(parent_uuid: str) -> str:
             return str(uuid.uuid5(uuid.NAMESPACE_URL, f"taskwarrior-after:{parent_uuid}"))
@@ -117,6 +144,13 @@
 
         orig = json.loads(sys.stdin.readline())
         mod = json.loads(sys.stdin.readline())
+
+        # Keep the `after` UDA in sync with any `+after_<dur>` tag (preserving
+        # the tag for Fatto auto-suggestions) so completing a tag-only task on
+        # desktop also spawns the next occurrence immediately.
+        tag_iso = after_iso_from_tags(mod.get("tags"))
+        if tag_iso and mod.get("after") != tag_iso:
+            mod["after"] = tag_iso
 
         after = mod.get("after")
         if (
@@ -216,10 +250,15 @@
                 )
             return True
 
-        def reconcile_after_tasks(env: dict) -> bool:
+        def promote_after_tags(env: dict) -> bool:
+            # Promote `+after_<dur>` tags (e.g. after_1d, after_3d, after_7d,
+            # after_2w, after_1m, after_3m) to the `after` UDA while keeping the
+            # tag intact so Fatto keeps auto-suggesting it. Covers both pending
+            # tasks and completed-but-unspawned tasks created & done on Fatto.
             exp = subprocess.run(
                 [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing",
-                 "status:completed", "after.any:", "after_spawned.none:", "export"],
+                 "tags.any:", "(", "status:pending", "or",
+                 "(", "status:completed", "after_spawned.none:", ")", ")", "export"],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -229,6 +268,38 @@
                 return False
             tasks = json.loads(exp.stdout)
             changed = False
+            for t in tasks:
+                u = t.get("uuid")
+                if not u:
+                    continue
+                tag_iso = after_iso_from_tags(t.get("tags"))
+                if tag_iso and t.get("after") != tag_iso:
+                    res = subprocess.run(
+                        [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing", "rc.confirmation=off",
+                         f"uuid:{u}", "modify", f"after:{tag_iso}"],
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=30,
+                    )
+                    if res.returncode == 0:
+                        changed = True
+            return changed
+
+        def reconcile_after_tasks(env: dict) -> bool:
+            changed = promote_after_tags(env)
+            exp = subprocess.run(
+                [TASK_BIN, "rc.hooks=off", "rc.verbose=nothing",
+                 "status:completed", "after.any:", "after_spawned.none:", "export"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if exp.returncode != 0 or not exp.stdout.strip():
+                return changed
+            tasks = json.loads(exp.stdout)
             for t in tasks:
                 if not t.get("after") or not t.get("uuid") or t.get("after_spawned"):
                     continue

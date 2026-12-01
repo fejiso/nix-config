@@ -19,7 +19,6 @@ import ../../lib/mk-host.nix {
     config.flake.modules.nixos.quadlet-containers
     config.flake.modules.nixos.soundcork
     config.flake.modules.nixos.media-storage
-    config.flake.modules.nixos.nginx-proxy-manager
     config.flake.modules.nixos.ingress-public
     config.flake.modules.nixos.authelia
     config.flake.modules.nixos.haos-vm

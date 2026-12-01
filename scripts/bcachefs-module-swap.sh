@@ -14,7 +14,7 @@ set -u
 
 FSUUID=de105d4d-df96-444c-8fdb-b616c589a422
 SYS=/sys/fs/bcachefs/$FSUUID
-POOL_USERS="media-podman utils-podman soundcork nginx-proxy-manager"
+POOL_USERS="media-podman utils-podman soundcork"
 SYS_SERVICES="heimdall-sync-watchdog.timer bor.service heimdalld.service bor-snapshot-fetch.service heimdall-snapshot-fetch.service tdarr-node-butthead_worker.service tdarr-server.service nfs-server.service nfs-mountd.service nfs-idmapd.service rpcbind.service rpcbind.socket kopia-maintenance.timer kopia-maintenance.service kopia-register-clients.timer kopia-server.service kopia-register-clients.service"
 # NFS-export bind mounts are SIBLINGS of /mnt/user, not children
 BIND_MOUNTS="/mnt/Series /mnt/Movies /mnt/downloadtemp"
