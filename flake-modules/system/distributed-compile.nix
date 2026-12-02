@@ -27,14 +27,20 @@
       probeOnlineCoresScript = pkgs.writeShellScript "distributed-compile-probe" ''
         set -euo pipefail
 
-        # Update fleet ccache L2 reachability flag for sandboxed ccache wrappers.
-        mkdir -p /run/ccache
+        # Update fleet ccache L2 reachability flag for sandboxed ccache wrappers
+        # and switch /run/sccache/config.toml between shared Valkey DB 1 (online)
+        # and local disk cache (offline) so sccache never hangs when away from wt0.
+        mkdir -p /run/ccache /run/sccache
         if ${pkgs.netcat-openbsd}/bin/nc -z -w1 ${lib.escapeShellArg cfg.schedulerAddr} ${toString cfg.ccachePort} >/dev/null 2>&1; then
           : > /run/ccache/online
           chmod 0644 /run/ccache/online
+          cp -f ${sccacheClientConfOnline} /run/sccache/.config.toml.tmp
         else
           rm -f /run/ccache/online
+          cp -f ${sccacheClientConfOffline} /run/sccache/.config.toml.tmp
         fi
+        chmod 0644 /run/sccache/.config.toml.tmp
+        mv -f /run/sccache/.config.toml.tmp /run/sccache/config.toml
 
         mkdir -p /run/icecc
 
@@ -100,7 +106,25 @@
 
       sccachePkg = pkgs.sccache-dist;
 
-      sccacheClientConf = pkgs.writeText "sccache-client.toml" ''
+      # Online client config: shared Valkey L2 (DB 1, isolated from ccache on DB 0)
+      # + distributed Rust compilation across the 4-worker sccache-dist cluster.
+      sccacheClientConfOnline = pkgs.writeText "sccache-client-online.toml" ''
+        [cache.redis]
+        endpoint = "redis://${cfg.schedulerAddr}:${toString cfg.ccachePort}/1"
+
+        [dist]
+        scheduler_url = "http://${cfg.schedulerAddr}:${toString cfg.sccacheSchedulerPort}"
+        toolchains = []
+        toolchain_cache_size = 5368709120
+
+        [dist.auth]
+        type = "token"
+        token = "dangerously_insecure_client"
+      '';
+
+      # Offline fallback config: local per-user disk cache (~/.cache/sccache) so
+      # `cargo build` never times out trying to reach Valkey when off NetBird.
+      sccacheClientConfOffline = pkgs.writeText "sccache-client-offline.toml" ''
         [dist]
         scheduler_url = "http://${cfg.schedulerAddr}:${toString cfg.sccacheSchedulerPort}"
         toolchains = []
@@ -213,6 +237,8 @@
           systemd.tmpfiles.rules = [
             "d /var/cache/ccache 2775 root nixbld -"
             "d /run/ccache 0755 root root -"
+            "d /run/sccache 0755 root root -"
+            "C /run/sccache/config.toml 0644 root root - ${sccacheClientConfOffline}"
             "d /run/icecc 0755 icecc icecc -"
             "d /var/cache/icecc 0775 icecc icecc -"
           ];
@@ -239,8 +265,15 @@
             };
           };
 
-          environment.etc."sccache/config".source = sccacheClientConf;
-          environment.variables.SCCACHE_CONF = "/etc/sccache/config";
+          # Wire interactive Rust (`cargo build` / `cargo test`) through sccache
+          # + sccache-dist + shared Valkey L2 (DB 1). `CARGO_INCREMENTAL=0` is
+          # required for sccache to cache/distribute dev-profile Rust builds.
+          environment.variables = {
+            SCCACHE_CONF = "/run/sccache/config.toml";
+            RUSTC_WRAPPER = "${sccachePkg}/bin/sccache";
+            CARGO_INCREMENTAL = "0";
+            SCCACHE_IDLE_TIMEOUT = "3600";
+          };
 
           # iceccd starts as root so it can retain its privileged chroot helper for
           # remote Nix compiler tarballs, then immediately drops to `-u icecc`.
