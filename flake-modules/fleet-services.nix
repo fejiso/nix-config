@@ -84,7 +84,7 @@
     # sso = false: webhook endpoints + n8n's own login UI.
     n8n   = { host = "hierro"; port = 5678; group = "Infra"; description = "Workflow automation"; healthPath = "/healthz"; public = true; sso = false; };
 
-    owlshack-pinto  = { host = "hierro"; port = 8620; group = "Radio"; description = "MeshCore Pinto (OwlShack)"; };
+    owlshack-pinto  = { host = "hierro"; port = 8620; group = "Radio"; description = "MeshCore Pinto #es-centro (OwlShack)"; };
     owlshack-dublin = { host = "hierro"; port = 8621; group = "Radio"; description = "MeshCore Dublin #ioi (OwlShack)"; };
     owlstack-bridge = { host = "hierro"; port = 9620; group = "Radio"; description = "MeshCore Pinto<->Dublin bridge"; healthPath = "/healthz"; };
 

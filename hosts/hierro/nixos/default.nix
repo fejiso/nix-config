@@ -195,7 +195,7 @@
     threadsBatch = 24;
   };
 
-  # MeshCore OwlShack + Pinto(hispanas, *) <-> Dublin(lenovix, #ioi) selective bridge.
+  # MeshCore OwlShack + Pinto(hispanas, #es-centro) <-> Dublin(lenovix, #ioi) selective bridge.
   # Allowlisted companion pubkeys, bridgedChannels, and local channels live in nix-config-private/meshcore.nix.
   services.owlstack =
     let
@@ -210,6 +210,10 @@
         {
           name = "🟩🦅greenbird";
           pubKey = "04";
+        }
+        {
+          name = "blackbird";
+          pubKey = "8d227247520efa1e1390944d76a057aeeeeb1b0e4ddd2ec19ee00fcaf762cdaa";
         }
       ];
     } // lib.optionalAttrs (privateMeshcore ? bridgedChannels) {

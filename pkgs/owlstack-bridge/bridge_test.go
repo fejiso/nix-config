@@ -1082,3 +1082,144 @@ func TestCrossSiteRepeaterLoginZeroHopAndWormhole(t *testing.T) {
 		t.Fatalf("expected 0-hop DIRECT ADVERT to stay local, got %s", aAct)
 	}
 }
+
+func TestTwoNamedRegionsScopeTranslation(t *testing.T) {
+	blackbirdID := makeIdentityWithPrefix(t)
+	blackbirdPK := blackbirdID.PublicKey()
+
+	cfg := newTestConfig(t, "")
+	cfg.SiteA.DefaultScope = "#es-centro"
+	cfg.SiteA.AdvertName = "MAD-DUB-TUNNEL"
+	cfg.SiteA.PathHashSize = 3
+	cfg.SiteB.DefaultScope = "#ioi"
+	cfg.SiteB.AdvertName = "DUB-MAD-TUNNEL"
+	cfg.SiteB.PathHashSize = 3
+	cfg.AllowedCompanions = []CompanionEntry{
+		{Name: "blackbird", PubKey: hex.EncodeToString(blackbirdPK[:])},
+	}
+
+	eng, err := NewBridgeEngine(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	esCentro := meshcore.NewRegion("#es-centro")
+	ioi := meshcore.NewRegion("#ioi")
+	otherRegion := meshcore.NewRegion("#es-norte")
+
+	// 1. Tunnel FLOOD adverts carry each site's named region (#es-centro on Pinto, #ioi on Dublin).
+	rawMadAdv, err := eng.BuildSiteAdvert(SiteA, true, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pktMadAdv, err := meshcore.PacketFromBytes(rawMadAdv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pktMadAdv.RouteType() != meshcore.RouteTypeTransportFlood || !esCentro.MatchesPacket(pktMadAdv) {
+		t.Fatalf("expected Pinto tunnel FLOOD advert scoped to #es-centro, got route=%s code=0x%04x",
+			pktMadAdv.RouteTypeString(), pktMadAdv.TransportCode1)
+	}
+
+	rawDubAdv, err := eng.BuildSiteAdvert(SiteB, true, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pktDubAdv, err := meshcore.PacketFromBytes(rawDubAdv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pktDubAdv.RouteType() != meshcore.RouteTypeTransportFlood || !ioi.MatchesPacket(pktDubAdv) {
+		t.Fatalf("expected Dublin tunnel FLOOD advert scoped to #ioi, got route=%s code=0x%04x",
+			pktDubAdv.RouteTypeString(), pktDubAdv.TransportCode1)
+	}
+
+	// 2. blackbird #es-centro ADVERT in Pinto -> translated to #ioi in Dublin.
+	adv, err := meshcore.NewAdvert(blackbirdID, meshcore.AdvertAppData{
+		Type: "CHAT",
+		Name: "🦅blackbird",
+	}, uint32(now.Unix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	advBytes, _ := adv.ToBytes()
+	advPinto := &meshcore.Packet{
+		Header:     meshcore.MakeHeader(meshcore.RouteTypeFlood, meshcore.PayloadTypeAdvert, 0),
+		PathLength: meshcore.MakePathLen(3, 1),
+		Path:       []byte{0xa8, 0xba, 0xc6},
+		Payload:    advBytes,
+	}
+	advPinto.SetScope(esCentro)
+	advPintoRaw, _ := advPinto.ToBytes()
+
+	outDubRaw, actDub, err := eng.RoutePacket(advPintoRaw, SiteA, now)
+	if err != nil || actDub != ActionIdentityBridged {
+		t.Fatalf("expected blackbird #es-centro ADVERT to bridge Pinto->Dublin, got act=%s err=%v", actDub, err)
+	}
+	outDubPkt, _ := meshcore.PacketFromBytes(outDubRaw)
+	if outDubPkt.RouteType() != meshcore.RouteTypeTransportFlood || !ioi.MatchesPacket(outDubPkt) {
+		t.Fatalf("expected #es-centro -> #ioi scope translation, got route=%s code=0x%04x",
+			outDubPkt.RouteTypeString(), outDubPkt.TransportCode1)
+	}
+
+	// 3. blackbird #ioi DM in Dublin -> translated to #es-centro in Pinto.
+	dmDub := &meshcore.Packet{
+		Header:     meshcore.MakeHeader(meshcore.RouteTypeFlood, meshcore.PayloadTypeTxtMsg, 0),
+		PathLength: meshcore.MakePathLen(3, 0),
+		Payload:    []byte{0x44, blackbirdPK[0], 0x01, 0x02, 0x03, 0x04},
+	}
+	dmDub.SetScope(ioi)
+	dmDubRaw, _ := dmDub.ToBytes()
+
+	outPinRaw, actPin, err := eng.RoutePacket(dmDubRaw, SiteB, now)
+	if err != nil || actPin != ActionIdentityBridged {
+		t.Fatalf("expected blackbird #ioi DM to bridge Dublin->Pinto, got act=%s err=%v", actPin, err)
+	}
+	outPinPkt, _ := meshcore.PacketFromBytes(outPinRaw)
+	if outPinPkt.RouteType() != meshcore.RouteTypeTransportFlood || !esCentro.MatchesPacket(outPinPkt) {
+		t.Fatalf("expected #ioi -> #es-centro scope translation, got route=%s code=0x%04x",
+			outPinPkt.RouteTypeString(), outPinPkt.TransportCode1)
+	}
+
+	// 4. Plain unscoped (*) flood from Dublin -> also translated to #es-centro in Pinto.
+	unscopedDub := &meshcore.Packet{
+		Header:     meshcore.MakeHeader(meshcore.RouteTypeFlood, meshcore.PayloadTypeTxtMsg, 0),
+		PathLength: meshcore.MakePathLen(3, 0),
+		Payload:    []byte{0x55, blackbirdPK[0], 0x05, 0x06, 0x07, 0x08},
+	}
+	unscopedDubRaw, _ := unscopedDub.ToBytes()
+	outUnscopedRaw, actUnscoped, err := eng.RoutePacket(unscopedDubRaw, SiteB, now)
+	if err != nil || actUnscoped != ActionIdentityBridged {
+		t.Fatalf("expected unscoped DM from Dublin to bridge, got act=%s err=%v", actUnscoped, err)
+	}
+	outUnscopedPkt, _ := meshcore.PacketFromBytes(outUnscopedRaw)
+	if outUnscopedPkt.RouteType() != meshcore.RouteTypeTransportFlood || !esCentro.MatchesPacket(outUnscopedPkt) {
+		t.Fatalf("expected unscoped -> #es-centro translation, got route=%s code=0x%04x",
+			outUnscopedPkt.RouteTypeString(), outUnscopedPkt.TransportCode1)
+	}
+
+	// 5. Explicit foreign scope (#es-norte) on Pinto -> preserved untouched on Dublin.
+	foreignPkt := &meshcore.Packet{
+		Header:     meshcore.MakeHeader(meshcore.RouteTypeFlood, meshcore.PayloadTypeTxtMsg, 0),
+		PathLength: meshcore.MakePathLen(3, 0),
+		Payload:    []byte{0x66, blackbirdPK[0], 0x09, 0x0a, 0x0b, 0x0c},
+	}
+	foreignPkt.SetScope(otherRegion)
+	foreignRaw, _ := foreignPkt.ToBytes()
+	outForeignRaw, actForeign, err := eng.RoutePacket(foreignRaw, SiteA, now)
+	if err != nil || actForeign != ActionIdentityBridged {
+		t.Fatalf("expected foreign-scoped blackbird DM to bridge, got act=%s err=%v", actForeign, err)
+	}
+	outForeignPkt, _ := meshcore.PacketFromBytes(outForeignRaw)
+	if !otherRegion.MatchesPacket(outForeignPkt) {
+		t.Fatalf("expected explicit foreign scope #es-norte to be preserved, got code=0x%04x", outForeignPkt.TransportCode1)
+	}
+
+	if got := eng.Counters[SiteA].ScopeTranslated.Load(); got != 1 {
+		t.Fatalf("expected SiteA ScopeTranslated=1, got %d", got)
+	}
+	if got := eng.Counters[SiteB].ScopeTranslated.Load(); got != 2 {
+		t.Fatalf("expected SiteB ScopeTranslated=2, got %d", got)
+	}
+}

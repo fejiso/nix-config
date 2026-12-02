@@ -123,7 +123,7 @@ in
             defaultScope = lib.mkOption {
               type = lib.types.str;
               default = defaultScope;
-              description = "'*' for unscoped flood, or '#region' (e.g. '#ioi').";
+              description = "'*' for unscoped flood, or '#region' (e.g. '#es-centro', '#ioi').";
             };
             pathHashSize = lib.mkOption {
               type = lib.types.int;
@@ -246,8 +246,8 @@ in
               exit 1
             fi
 
-            needs_update=$(printf '%s' "$cur" | $jq_bin -r --slurpfile want "${settingsOverride}" --arg scope "${floodScopeStr}" '
-              ($want[0]) as $w |
+            needs_update=$(printf '%s' "$cur" | $jq_bin -r --slurpfile want "${settingsOverride}" --slurpfile reg "${regionsPayload}" '
+              ($want[0]) as $w | ($reg[0]) as $r |
               if (.connection != $w.connection)
                  or (.setupComplete != true)
                  or (((.freq // 0) - $w.freq) | fabs > 0.0001)
@@ -256,18 +256,19 @@ in
                  or (.cr != $w.cr)
                  or (.tx != $w.tx)
                  or (.pathHashSize != $w.pathHashSize)
-                 or (.floodScope != $scope)
+                 or (.floodScope != $r.floodScope)
+                 or ((.floodRegions // []) != $r.regions)
               then "yes" else "no" end
             ')
 
             if [ "$needs_update" = "yes" ]; then
-              $curl_bin -fsS -X PUT -H 'Content-Type: application/json' \
-                --data @"${regionsPayload}" "$api/api/config/regions" >/dev/null
               merged=$(printf '%s' "$cur" | $jq_bin -c --slurpfile want "${settingsOverride}" '
-                . * $want[0] | .packetRetentionDays = (.packetRetentionDays // 7)
+                del(.floodRegions, .floodScope) * $want[0] | .packetRetentionDays = (.packetRetentionDays // 7)
               ')
               $curl_bin -fsS -X PUT -H 'Content-Type: application/json' \
                 --data "$merged" "$api/api/config/settings" >/dev/null
+              $curl_bin -fsS -X PUT -H 'Content-Type: application/json' \
+                --data @"${regionsPayload}" "$api/api/config/regions" >/dev/null
             fi
 
             # Declaratively ensure configured channels exist on every companion (via OwlShack's
@@ -382,7 +383,7 @@ in
             defaultRemote = "hispanas.netbird.cloud:7620";
             defaultKissPort = 17620;
             defaultWebPort = 8620;
-            defaultScope = "*";
+            defaultScope = "#es-centro";
             defaultPathHashSize = 3;
             # XTAL calibration (-10.1 kHz / +11.6 ppm on hispanas TTGO LoRa32) for 869.618 MHz on-air
             defaultFreqMHz = 869.608;
