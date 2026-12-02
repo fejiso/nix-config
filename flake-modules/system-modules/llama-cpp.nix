@@ -27,10 +27,43 @@
       effectiveAlias = if cfg.alias != null then cfg.alias else "inkling-2-mini-${hostname}";
 
       # CPU builds pull from pkgs.cpuTune.unstable (exact -march + icecc/ccache).
-      # GPU/CUDA builds use cudaPackages.backendStdenv directly so NIX_BUILD_CORES
-      # stays bounded to local cores (preventing 60-way nvcc OOMs), while still
-      # applying host -march tuning for CPU-offloaded MoE kernels and narrowing
-      # CMAKE_CUDA_ARCHITECTURES to the host's exact SM when cudaArch is set.
+      # GPU/CUDA builds use a hybrid Ninja/Icecream/ccache setup:
+      #   - Host C/C++ TUs (~200 objects) compile through `mkIceccStdenvUnstable`
+      #     (ccache L1+L2 + Icecream across the fleet) in Ninja `pool compile`
+      #     sized to `/run/icecc/online-cores`.
+      #   - CUDA `.cu` kernels (~150 objects) compile via `nvcc` wrapped with
+      #     2-tier L1/L2 `ccache` ONLY (no `icecc`), isolated into Ninja `pool cuda`
+      #     capped to local cores so we never trigger 60-way nvcc OOMs.
+      #   - `requiredSystemFeatures = [ "big-parallel" ]` keeps CUDA builds on
+      #     high-core builders (butthead/tungsten/hierro), never 2-core lenovix.
+      useCudaHybrid =
+        cfg.gpuBackend == "cuda"
+        && pkgs.stdenv.buildPlatform == pkgs.stdenv.hostPlatform
+        && pkgs.stdenv.hostPlatform.isx86_64
+        && (pkgs.unstable.cudaPackages.backendStdenv.cc.isGNU or false);
+
+      cudaIceccStdenv = pkgs.mkIceccStdenvUnstable pkgs.unstable.cudaPackages.backendStdenv;
+
+      ccacheCudaLauncher = pkgs.writeShellScript "ccache-cuda-launcher" ''
+        if [ -d /var/cache/ccache ] && [ -w /var/cache/ccache ]; then
+          export CCACHE_DIR="/var/cache/ccache"
+          export CCACHE_UMASK="002"
+          export CCACHE_BASEDIR="/build"
+          export CCACHE_NOHASHDIR="1"
+          export CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,random_seed"
+          export CCACHE_COMPILERCHECK="string:${pkgs.unstable.cudaPackages.cuda_nvcc.outPath}:${pkgs.unstable.cudaPackages.backendStdenv.cc.cc.outPath}"
+          export CCACHE_MAXSIZE="20G"
+          export CCACHE_COMPRESS="1"
+          unset CCACHE_PREFIX
+          if [ -S /run/ccache/l2.sock ] && [ -e /run/ccache/online ]; then
+            export CCACHE_REMOTE_STORAGE="redis+unix:///run/ccache/l2.sock request-timeout=2s data-timeout=3s"
+            export CCACHE_RESHARE="1"
+          fi
+          exec "${pkgs.ccache}/bin/ccache" "$@"
+        fi
+        exec "$@"
+      '';
+
       llamaPackage =
         if cfg.gpuBackend == "none" then
           pkgs.cpuTune.unstable.llama-cpp.override {
@@ -39,7 +72,13 @@
         else
           let
             gpuBase = pkgs.unstable.llama-cpp.override (
-              { cpuArchDynamicDispatch = false; } // backendFlags.${cfg.gpuBackend}
+              { cpuArchDynamicDispatch = false; }
+              // backendFlags.${cfg.gpuBackend}
+              // optionalAttrs useCudaHybrid {
+                cudaPackages = pkgs.unstable.cudaPackages // {
+                  backendStdenv = cudaIceccStdenv;
+                };
+              }
             );
           in
           gpuBase.overrideAttrs (old:
@@ -63,12 +102,49 @@
                   ++ [ (lib.cmakeFeature "CMAKE_CUDA_ARCHITECTURES" cfg.cudaArch) ]
                 else (old.cmakeFlags or [ ]);
             in
-            envAttrs // {
+            envAttrs
+            // (if useCudaHybrid then {
+              requiredSystemFeatures = (old.requiredSystemFeatures or [ ]) ++ [ "big-parallel" ];
+              cmakeFlags = baseCmake ++ [
+                "-DCMAKE_CUDA_COMPILER_LAUNCHER=${ccacheCudaLauncher}"
+                "-DCMAKE_JOB_POOL_COMPILE:STRING=compile"
+                "-DCMAKE_JOB_POOL_LINK:STRING=link"
+              ];
+              preConfigure = ''
+                _local_cores="''${NIX_BUILD_CORES:-2}"
+                _icecc_cores="$_local_cores"
+                if [ -S /run/icecc/iceccd.socket ] && [ -r /run/icecc/online-cores ]; then
+                  read -r _online < /run/icecc/online-cores || true
+                  if [[ "''${_online:-}" =~ ^[0-9]+$ ]] && [ "$_online" -gt "$_icecc_cores" ]; then
+                    _icecc_cores="$_online"
+                  fi
+                fi
+                prependToVar cmakeFlags "-DCMAKE_JOB_POOLS:STRING=compile=''${_icecc_cores};cuda=''${_local_cores};link=2"
+              '' + (old.preConfigure or "");
+              postConfigure = (old.postConfigure or "") + ''
+                if [ -f build.ninja ]; then
+                  awk '
+                    /^build / { in_cuda = ($0 ~ /: CUDA_COMPILER__/) }
+                    in_cuda && /^  pool = compile$/ { $0 = "  pool = cuda" }
+                    { print }
+                  ' build.ninja > build.ninja.tmp && mv build.ninja.tmp build.ninja
+                fi
+              '';
+              preBuild = ''
+                if [ -S /run/icecc/iceccd.socket ] && [ -r /run/icecc/online-cores ] && [ "''${enableParallelBuilding:-1}" = "1" ]; then
+                  _local_cores="''${NIX_BUILD_CORES:-2}"
+                  read -r _online_cores < /run/icecc/online-cores || true
+                  if [[ "''${_online_cores:-}" =~ ^[0-9]+$ ]] && [ "$_online_cores" -gt "$_local_cores" ]; then
+                    export NIX_BUILD_CORES="$_online_cores"
+                  fi
+                fi
+              '' + (old.preBuild or "");
+            } else {
               cmakeFlags = baseCmake ++ [
                 "-DCMAKE_JOB_POOLS:STRING=link=2"
                 "-DCMAKE_JOB_POOL_LINK:STRING=link"
               ];
-            }
+            })
           );
 
       fetchItems =

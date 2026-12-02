@@ -28,29 +28,15 @@ let
       else inject args
     );
 
-  # Build a lazy package scope that injects -march/-mtune (C/C++), target-cpu
-  # (Rust/Crane), GOAMD64 (Go), and opportunistic Icecream distributed C/C++
-  # compilation (via /run/icecc/iceccd.socket when active) ONLY into derivations
-  # explicitly pulled from the scope (pkgs.cpuTune.<pkg> or pkgs.groupTune.<pkg>),
-  # avoiding global stdenv / reverse-dependency rebuild cascades.
-  # When arch is null/empty (or when cross-compiling), returns `pkgs` unchanged
-  # so unconfigured hosts hit cache.nixos.org 100%.
-  mkTunedScopeWith = rootPkgs: pkgs: arch:
+  # Wrap an arbitrary GNU stdenv (e.g. pkgs.stdenv or cudaPackages.backendStdenv)
+  # with two-tier ccache (local L1 + fleet wt0 Valkey L2) + opportunistic Icecream
+  # distributed compilation via /run/icecc/iceccd.socket.
+  mkIceccStdenvFor = rootPkgs: pkgs: targetStdenv:
     let
       lib = pkgs.lib;
-      isNative = pkgs.stdenv.buildPlatform == pkgs.stdenv.hostPlatform;
-      isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
-
-      goAmd64 =
-        if !isX86_64 then null
-        else if builtins.elem arch [ "x86-64-v4" "znver4" "znver5" "icelake-client" "icelake-server" "sapphirerapids" ] then "v4"
-        else if builtins.elem arch [ "x86-64-v3" "haswell" "broadwell" "skylake" "alderlake" "raptorlake" "znver1" "znver2" "znver3" ] then "v3"
-        else if builtins.elem arch [ "x86-64-v2" "nehalem" "westmere" "sandybridge" "ivybridge" ] then "v2"
-        else "v1";
-
       icecreamPkg = rootPkgs.icecream;
       ccachePkg = rootPkgs.ccache;
-      unwrappedGCC = pkgs.stdenv.cc.cc;
+      unwrappedGCC = targetStdenv.cc.cc;
 
       # Pure Nix-built Icecream compiler environment archive (<md5>.tar.zst) for
       # this stdenv's exact unwrapped GCC/G++, shipped by iceccd to remote peers.
@@ -71,7 +57,7 @@ let
       #      /run/ccache/l2.sock when /run/ccache/online is present).
       #   2. On ccache miss, CCACHE_PREFIX dispatches over /run/icecc/iceccd.socket
       #      when local icecc-daemon is up, or falls back to unwrapped GCC.
-      iceccLinks = pkgs.stdenv.mkDerivation {
+      iceccLinks = targetStdenv.mkDerivation {
         pname = "icecc-links";
         inherit (unwrappedGCC) version;
         passthru = {
@@ -155,10 +141,32 @@ let
             done
           '';
       };
+    in
+    pkgs.overrideCC targetStdenv (targetStdenv.cc.override {
+      cc = iceccLinks;
+    });
 
-      iceccStdenv = pkgs.overrideCC pkgs.stdenv (pkgs.stdenv.cc.override {
-        cc = iceccLinks;
-      });
+  # Build a lazy package scope that injects -march/-mtune (C/C++), target-cpu
+  # (Rust/Crane), GOAMD64 (Go), and opportunistic Icecream distributed C/C++
+  # compilation (via /run/icecc/iceccd.socket when active) ONLY into derivations
+  # explicitly pulled from the scope (pkgs.cpuTune.<pkg> or pkgs.groupTune.<pkg>),
+  # avoiding global stdenv / reverse-dependency rebuild cascades.
+  # When arch is null/empty (or when cross-compiling), returns `pkgs` unchanged
+  # so unconfigured hosts hit cache.nixos.org 100%.
+  mkTunedScopeWith = rootPkgs: pkgs: arch:
+    let
+      lib = pkgs.lib;
+      isNative = pkgs.stdenv.buildPlatform == pkgs.stdenv.hostPlatform;
+      isX86_64 = pkgs.stdenv.hostPlatform.isx86_64;
+
+      goAmd64 =
+        if !isX86_64 then null
+        else if builtins.elem arch [ "x86-64-v4" "znver4" "znver5" "icelake-client" "icelake-server" "sapphirerapids" ] then "v4"
+        else if builtins.elem arch [ "x86-64-v3" "haswell" "broadwell" "skylake" "alderlake" "raptorlake" "znver1" "znver2" "znver3" ] then "v3"
+        else if builtins.elem arch [ "x86-64-v2" "nehalem" "westmere" "sandybridge" "ivybridge" ] then "v2"
+        else "v1";
+
+      iceccStdenv = mkIceccStdenvFor rootPkgs pkgs pkgs.stdenv;
 
       tunePkg = pkg:
         if !(lib.isDerivation pkg) || !(pkg ? overrideAttrs) then pkg
@@ -491,7 +499,6 @@ in {
         ./patches/bcachefs-device-remove-dead-stripes.patch
         ./patches/bcachefs-ec-bound-stripe-reuse.patch
         ./patches/bcachefs-copygc-data-update-durability-livelock.patch
-        ./patches/bcachefs-linux-6.18.64-inode-state.patch
       ];
     });
 
@@ -557,6 +564,8 @@ in {
     # Unconfigured hosts, cross-compiled targets, and standalone Home Manager
     # configs default to stock x86_64-linux / cache.nixos.org.
     tune = prev.tune or (x: x);
+    mkIceccStdenv = mkIceccStdenvFor final final;
+    mkIceccStdenvUnstable = mkIceccStdenvFor final final.unstable;
     mkTunedScope = mkTunedScopeWith final final;
     cpuTune = prev.cpuTune or final;
     groupTune = prev.groupTune or final;
