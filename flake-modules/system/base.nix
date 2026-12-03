@@ -18,6 +18,8 @@
       "**/debug"
       "**/*.h5"
       "**/Syncthing"
+      "**/.local/state/syncthing/index-*"
+      "**/.config/syncthing/index-*"
       "**/.local/share/containers"
       "**/.local/share/Steam/steamapps/common"
       "**/.local/share/Steam/steamapps/shadercache"

@@ -226,30 +226,49 @@ in {
 
       systemd.services.kopia-register-clients = {
         description = "Register Kopia backup clients";
-        after = [ "kopia-server.service" ];
+        after = [ "kopia-server.service" "sops-nix.service" ];
         requires = [ "kopia-server.service" ];
+        wantedBy = [ "multi-user.target" ];
         serviceConfig = {
           Type = "oneshot";
+          RemainAfterExit = true;
         };
         environment = {
           HOME = "/var/lib/kopia";
         };
-        path = [ kopia pkgs.python3 ];
+        path = [ kopia pkgs.python3 pkgs.coreutils ];
         script = let
           ensureClient = h: ''
             echo "Syncing client user: ${h}"
             ${kopia}/bin/kopia server user set backup-user@${h} \
               --user-password-hash="$USER_HASH"
           '';
+          clientsList = concatStringsSep "\n" cfg.clients;
         in ''
+          set -euo pipefail
+          # Only write user manifests when the client roster or server password actually
+          # changed — every `kopia server user set` creates a new manifest + index blob,
+          # so re-running unconditionally floods the repo with thousands of index blobs.
+          STAMP_FILE="/var/lib/kopia/.registered-clients.sha256"
+          DESIRED_STAMP=$(
+            {
+              printf '%s\n' ${escapeShellArg clientsList}
+              cat ${escapeShellArg config.sops.secrets.kopia_server_password.path}
+            } | sha256sum | awk '{print $1}'
+          )
+          if [ -f "$STAMP_FILE" ] && [ "$(cat "$STAMP_FILE")" = "$DESIRED_STAMP" ]; then
+            echo "Kopia client roster and server password unchanged; skipping user sync."
+            exit 0
+          fi
+
           export KOPIA_PASSWORD="$(cat ${config.sops.secrets.kopia_repo_password.path})"
 
           # Never put the plaintext client password on the kopia command line —
           # /proc/<pid>/cmdline is world-readable, so --user-password would leak
-          # it to every local user (and this unit re-runs every 60s). Instead,
-          # compute kopia's salted scrypt user-hash in-memory (python reads the
-          # password from its environment, which only root can inspect) and pass
-          # --user-password-hash. Format (kopia internal/user/hash_password.go):
+          # it to every local user. Instead, compute kopia's salted scrypt
+          # user-hash in-memory (python reads the password from its environment,
+          # which only root can inspect) and pass --user-password-hash. Format
+          # (kopia internal/user/hash_password.go):
           # base64(json{passwordHashVersion:1,
           #   passwordHash: base64(salt[32] || scrypt-65536-8-1(pw, salt, 32))})
           USER_HASH=$(SERVER_PASS="$(cat ${config.sops.secrets.kopia_server_password.path})" \
@@ -264,17 +283,9 @@ in {
           }).encode()).decode())
           ')
           ${concatMapStringsSep "\n" ensureClient cfg.clients}
+          printf '%s\n' "$DESIRED_STAMP" > "$STAMP_FILE"
+          chmod 0600 "$STAMP_FILE"
         '';
-      };
-
-      systemd.timers.kopia-register-clients = {
-        description = "Periodically register new Kopia clients";
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "30s";
-          OnUnitActiveSec = "60s";
-          AccuracySec = "10s";
-        };
       };
 
       # Daily full repository maintenance + global snapshot expiration.
@@ -338,6 +349,10 @@ in {
           CURRENT_STEP="snapshot-expire"
           echo "Expiring snapshots across all hosts against retention policies..."
           ${kopia}/bin/kopia --config-file "$CFG" snapshot expire --all --delete
+
+          CURRENT_STEP="maintenance-run-quick"
+          echo "Running Kopia quick maintenance (epoch index compaction)..."
+          ${kopia}/bin/kopia --config-file "$CFG" maintenance run --quick
 
           CURRENT_STEP="maintenance-run-full"
           echo "Running Kopia full maintenance (snapshot GC + pack compaction + blob deletion)..."

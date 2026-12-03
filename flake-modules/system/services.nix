@@ -9,9 +9,26 @@
   hostname,
   ...
 }: {
-  # SSH server
+  # SSH server (hybrid PQ ML-DSA-44 + Ed25519 host key alongside classical
+  # Ed25519 + RSA-4096 for zero-breakage rollout with existing known_hosts,
+  # distributed Nix builders, sops-nix Phase 1, and older clients).
   services.openssh = {
     enable = true;
+    hostKeys = [
+      {
+        path = "/etc/ssh/ssh_host_mldsa44_ed25519_key";
+        type = "mldsa44-ed25519";
+      }
+      {
+        path = "/etc/ssh/ssh_host_ed25519_key";
+        type = "ed25519";
+      }
+      {
+        bits = 4096;
+        path = "/etc/ssh/ssh_host_rsa_key";
+        type = "rsa";
+      }
+    ];
     settings = {
       PermitRootLogin = "prohibit-password";
       PasswordAuthentication = false;
