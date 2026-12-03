@@ -1,14 +1,27 @@
 { ... }: {
   flake.modules.nixos.cli =
-{ inputs, lib, config, ... }:
+{ inputs, lib, config, pkgs, ... }:
 let
   hasUsersSecretFile = builtins.pathExists "${inputs.private}/secrets/users.yaml";
+  pqKeyFile = "/var/lib/sops-nix/pq-key.txt";
+  pqPubFile = "/var/lib/sops-nix/pq-key.pub";
 in
 {
   imports = [ inputs.sops-nix.nixosModules.sops ];
 
+  # Phase 1 post-quantum migration (ML-KEM-768 + X25519 via age 1.3+):
+  # Each host auto-generates a native PQ keypair at /var/lib/sops-nix/pq-key.txt
+  # and exports its public `age1pq1...` recipient to /var/lib/sops-nix/pq-key.pub.
+  # Classical SSH host-key fallback (`sops.age.sshKeyPaths`) remains enabled until
+  # `scripts/pqc-migrate-sops.sh --apply` re-keys nix-config-private and every host
+  # is verified; then set `sops.age.sshKeyPaths = lib.mkForce [ ];` for Phase 2.
   sops = {
     validateSopsFiles = false;
+
+    age = {
+      keyFile = pqKeyFile;
+      generateKey = true;
+    };
 
     secrets = {
       netbird-setup-key = {
@@ -87,6 +100,25 @@ in
       };
     };
   };
+
+  # Override sops-nix's default `generate-age-key` activation script (which runs
+  # classical `age-keygen`) to generate a post-quantum hybrid ML-KEM-768 + X25519
+  # keypair (`age-keygen -pq`) and publish the public `age1pq1...` recipient.
+  system.activationScripts.generate-age-key = lib.mkForce (
+    lib.stringAfter [ ] ''
+      mkdir -p /var/lib/sops-nix
+      chmod 0755 /var/lib/sops-nix
+      if [[ ! -f ${lib.escapeShellArg pqKeyFile} ]]; then
+        echo "generating machine-specific post-quantum age key (ML-KEM-768 + X25519)..."
+        ${pkgs.age}/bin/age-keygen -pq -o ${lib.escapeShellArg pqKeyFile}
+        chmod 0600 ${lib.escapeShellArg pqKeyFile}
+      fi
+      if [[ ! -f ${lib.escapeShellArg pqPubFile} ]]; then
+        ${pkgs.age}/bin/age-keygen -y ${lib.escapeShellArg pqKeyFile} > ${lib.escapeShellArg pqPubFile}
+        chmod 0644 ${lib.escapeShellArg pqPubFile}
+      fi
+    ''
+  );
 }
 ;
 }

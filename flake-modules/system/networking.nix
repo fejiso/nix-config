@@ -151,10 +151,18 @@ in {
     "1.0.0.1"
   ];
 
-  # Use systemd-resolved with DNS-over-TLS for encryption
+  # Use systemd-resolved with strict verified DNS-over-TLS (TLS 1.3 X25519MLKEM768
+  # verified live on Quad9, Cloudflare, and Mullvad). NetBird calls
+  # SetLinkDNSOverTLS(wt0, "no") for its own embedded *.netbird.cloud resolver.
   services.resolved = {
     enable = true;
     settings.Resolve = {
+      DNS = [
+        "9.9.9.9#dns.quad9.net"
+        "149.112.112.112#dns.quad9.net"
+        "1.1.1.1#cloudflare-dns.com"
+        "1.0.0.1#cloudflare-dns.com"
+      ];
       DNSSEC = "no";
       Domains = [ "~." ];
       FallbackDNS = [
@@ -162,7 +170,7 @@ in {
         "1.1.1.1#cloudflare-dns.com"
         "194.242.2.2#dns.mullvad.net"
       ];
-      DNSOverTLS = "opportunistic";
+      DNSOverTLS = "yes";
     };
   };
 

@@ -52,7 +52,7 @@ with lib;
           echo "/mnt/box already mounted"
         else
           mount -t cifs "$SHARE" /mnt/box \
-            -o credentials=${config.sops.templates."storagebox-credentials".path},uid=0,gid=0,file_mode=0660,dir_mode=0770,_netdev,iocharset=utf8,vers=3.0
+            -o credentials=${config.sops.templates."storagebox-credentials".path},uid=0,gid=0,file_mode=0660,dir_mode=0770,_netdev,iocharset=utf8,vers=3.1.1,seal
         fi
       '';
       preStop = ''

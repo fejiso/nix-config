@@ -5,7 +5,15 @@
 }:
 
 {
-  services.netbird.enable = true;
+  services.netbird = {
+    enable = true;
+    # Enable Rosenpass post-quantum hybrid WireGuard key exchange (permissive during
+    # rollout so peers without Rosenpass yet, e.g. phones/older routers, stay reachable).
+    clients.default.config = {
+      RosenpassEnabled = true;
+      RosenpassPermissive = true;
+    };
+  };
 
   # Prevent netbird from auto-generating /etc/ssh/ssh_config.d/99-netbird.conf,
   # which forces ProxyCommand `netbird ssh proxy` for all *.netbird.cloud hosts
@@ -25,8 +33,7 @@
       Type = "oneshot";
       RemainAfterExit = true;
       User = "root";
-      ExecStart = "${pkgs.bash}/bin/bash -c '${pkgs.netbird}/bin/netbird up --setup-key \"$(cat ${config.sops.secrets.netbird-setup-key.path})\"'";
-      ExecStop = "${pkgs.netbird}/bin/netbird down";
+      ExecStart = "${pkgs.bash}/bin/bash -c '${pkgs.netbird}/bin/netbird up --enable-rosenpass --rosenpass-permissive --setup-key \"$(cat ${config.sops.secrets.netbird-setup-key.path})\"'";
     };
   };
 

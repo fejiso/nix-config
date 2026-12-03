@@ -187,6 +187,10 @@ let
 
       networking.firewall.interfaces.wt0.allowedTCPPorts = [ 9977 ];
 
+      # Ensure nginx resolves *.netbird.cloud upstreams only after NetBird & resolved are up.
+      systemd.services.nginx.after = [ "netbird-setup.service" "systemd-resolved.service" ];
+      systemd.services.nginx-config-reload.after = [ "netbird-setup.service" "systemd-resolved.service" ];
+
       # Ship the JSON access log to VictoriaLogs on hierro.
       services.vector = {
         enable = true;

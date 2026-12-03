@@ -16,7 +16,7 @@
   # lib.systems.elaborate attrset (mkDefault) which current nixpkgs rejects;
   # a plain string wins the tie via mkForce.
   nixpkgs.hostPlatform = lib.mkForce "aarch64-linux";
-  nixpkgs.buildPlatform = lib.mkDefault "x86_64-linux";
+  nixpkgs.buildPlatform = lib.mkForce "x86_64-linux";
 
   # The 3.18 kernel is monolithic (CONFIG_MODULES off); nixpkgs' default
   # wireguard out-of-tree module build (kernel < 5.6) can't work against the

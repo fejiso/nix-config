@@ -13,7 +13,7 @@
   # See hosts/herolte for why the mkForce (mobile-nixos sets an old-style
   # elaborated platform set at mkDefault that current nixpkgs rejects).
   nixpkgs.hostPlatform = lib.mkForce "armv7l-linux";
-  nixpkgs.buildPlatform = lib.mkDefault "x86_64-linux";
+  nixpkgs.buildPlatform = lib.mkForce "x86_64-linux";
 
   hardware.deviceTree.enable = lib.mkDefault false;
 }

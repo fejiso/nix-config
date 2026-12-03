@@ -1,0 +1,140 @@
+diff --git a/routers/common.nix b/routers/common.nix
+index 8e11111..8e22222 100644
+--- a/routers/common.nix
++++ b/routers/common.nix
+@@ -56,8 +56,8 @@
+       dropbear.dropbear = [
+         {
+           _type = "dropbear";
+-          PasswordAuth = "on";
+-          RootPasswordAuth = "on";
++          PasswordAuth = "off";
++          RootPasswordAuth = "off";
+           Port = "22";
+         }
+       ];
+@@ -254,7 +254,7 @@
+             "0.0.0.0:443"
+             "[::]:443"
+           ];
+-          redirect_https = "0";
++          redirect_https = "1";
+           home = "/www";
+           rfc1918_filter = "1";
+           max_requests = "3";
+diff --git a/routers/cudypooper.nix b/routers/cudypooper.nix
+index 8e11111..8e22222 100644
+--- a/routers/cudypooper.nix
++++ b/routers/cudypooper.nix
+@@ -28,6 +28,7 @@
+       enable = true;
+       address = "10.200.0.4/24";
+       privateKey = "@wireguard.cudypooper_private_key@";
++      presharedKey = "@wireguard.cudypooper_psk@";
+       endpointHost = "10.2.3.1";
+       allowedIps = [ "10.200.0.0/24" ];
+     };
+diff --git a/routers/interpooper.nix b/routers/interpooper.nix
+index 8e11111..8e22222 100644
+--- a/routers/interpooper.nix
++++ b/routers/interpooper.nix
+@@ -110,6 +110,7 @@ in
+       enable = true;
+       address = "10.200.0.2/24";
+       privateKey = "@wireguard.interpooper_private_key@";
++      presharedKey = "@wireguard.interpooper_psk@";
+       peerName = "interpooper_hub";
+       endpointHost = "home.fer.xyz";
+       # Full tunnel: with route_allowed_ips=1 (in the module) everything is
+diff --git a/routers/minipooper01.nix b/routers/minipooper01.nix
+index 8e11111..8e22222 100644
+--- a/routers/minipooper01.nix
++++ b/routers/minipooper01.nix
+@@ -21,6 +21,7 @@
+       enable = true;
+       address = "10.200.0.3/24";
+       privateKey = "@wireguard.minipooper01_private_key@";
++      presharedKey = "@wireguard.minipooper01_psk@";
+       endpointHost = "10.2.3.1";
+       allowedIps = [ "10.200.0.0/24" ];
+     };
+diff --git a/routers/modules/netbird.nix b/routers/modules/netbird.nix
+index 8e11111..8e22222 100644
+--- a/routers/modules/netbird.nix
++++ b/routers/modules/netbird.nix
+@@ -51,13 +51,14 @@ in
+           # via /etc/rc.local so wiped/invalid tokens self-heal.
+           TAG=netbird-provision
+           log() { logger -t "$TAG" "$*"; }
+-          netbird status 2>/dev/null | grep -q "Management: Connected" && exit 0
++          STATUS="$(netbird status 2>/dev/null || true)"
++          echo "$STATUS" | grep -q "Management: Connected" && echo "$STATUS" | grep -q "Quantum-Resistant: true" && exit 0
+           KEY="$(uci -q get netbird_provision.main.setup_key)"
+           HOST="$(uci -q get netbird_provision.main.hostname)"
+           [ -n "$KEY" ] || { log "no setup key configured"; exit 1; }
+-          log "registering as $HOST"
++          log "registering as $HOST (Rosenpass PQ permissive)"
+           netbird down >/dev/null 2>&1
+-          if netbird up --setup-key "$KEY" --management-url https://api.netbird.io --hostname "$HOST"; then
++          if netbird up --enable-rosenpass --rosenpass-permissive --setup-key "$KEY" --management-url https://api.netbird.io --hostname "$HOST"; then
+             log "connected"
+           else
+             log "registration FAILED"
+diff --git a/routers/modules/wg-spoke.nix b/routers/modules/wg-spoke.nix
+index 8e11111..8e22222 100644
+--- a/routers/modules/wg-spoke.nix
++++ b/routers/modules/wg-spoke.nix
+@@ -30,6 +30,11 @@ in
+       type = lib.types.str;
+       description = "sops placeholder for the wg0 private key.";
+     };
++    presharedKey = lib.mkOption {
++      type = lib.types.nullOr lib.types.str;
++      default = null;
++      description = "Optional sops placeholder for a 256-bit WireGuard post-quantum preshared key.";
++    };
+     peerName = lib.mkOption {
+       type = lib.types.str;
+       default = "ultrapooper_hub";
+@@ -63,12 +68,14 @@ in
+       ${cfg.peerName} = {
+         _type = "wireguard_wg0";
+         public_key = "@wireguard.ultrapooper_public_key@";
+         endpoint_host = cfg.endpointHost;
+         endpoint_port = "51820";
+         allowed_ips = cfg.allowedIps;
+         route_allowed_ips = "1";
+         persistent_keepalive = "25";
+-      };
++      } // lib.optionalAttrs (cfg.presharedKey != null) {
++        preshared_key = cfg.presharedKey;
++      };
+     };
+   };
+ }
+diff --git a/routers/ultrapooper.nix b/routers/ultrapooper.nix
+index 8e11111..8e22222 100644
+--- a/routers/ultrapooper.nix
++++ b/routers/ultrapooper.nix
+@@ -236,18 +236,21 @@
+         cudypooper = {
+           _type = "wireguard_wg0";
+           public_key = "A2L5Toh7iBuJmy4OBlxzS2RZXAqZm7JOU3PCo3UZsFc=";
++          preshared_key = "@wireguard.cudypooper_psk@";
+           allowed_ips = [ "10.200.0.4/32" ];
+           persistent_keepalive = "25";
+         };
+         minipooper01 = {
+           _type = "wireguard_wg0";
+           public_key = "/cVZVEs9xJMLRc9uDpXWD3DN7Ibk3UbMwQAFKzyB1A0=";
++          preshared_key = "@wireguard.minipooper01_psk@";
+           allowed_ips = [ "10.200.0.3/32" ];
+           persistent_keepalive = "25";
+         };
+         interpooper = {
+           _type = "wireguard_wg0";
+           public_key = "wMuVXkhANdvYIhFcoL99wXQLD9xvwJaSBaTRLqmM7gI=";
++          preshared_key = "@wireguard.interpooper_psk@";
+           allowed_ips = [
+             "10.200.0.2/32"
+             "10.2.4.0/24"
