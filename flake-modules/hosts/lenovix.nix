@@ -2,6 +2,7 @@
 import ../../lib/mk-host.nix {
   inherit inputs config;
   name = "lenovix";
+  site = "dub";
   modules = [
     config.flake.modules.nixos.mesh
     config.flake.modules.nixos.desktop-services

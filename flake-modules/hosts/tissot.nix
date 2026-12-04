@@ -3,6 +3,7 @@ let
   host = import ../../lib/mk-host.nix {
     inherit inputs config;
     name = "tissot";
+    site = "mobile";
     system = "aarch64-linux";
     modules = [
       config.flake.modules.nixos.embedded

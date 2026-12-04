@@ -2,6 +2,8 @@
 import ../../lib/mk-host.nix {
   inherit inputs config;
   name = "hierro";
+  site = "hel";
+  buildOnTarget = true;
   modules = [
     config.flake.modules.nixos.mesh
     config.flake.modules.nixos.desktop-services

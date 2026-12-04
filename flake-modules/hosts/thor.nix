@@ -3,6 +3,7 @@ let
   host = import ../../lib/mk-host.nix {
     inherit inputs config;
     name = "thor";
+    site = "mobile";
     # armv7l, cross-compiled from x86 (WIP port — see devices/amazon-thor).
     system = "armv7l-linux";
     modules = [

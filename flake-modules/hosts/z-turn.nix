@@ -2,6 +2,7 @@
 import ../../lib/mk-host.nix {
   inherit inputs config;
   name = "z-turn";
+  site = "dub";
   # Host platform; cross-compilation (build on x86) is set in hardware-configuration.
   system = "armv7l-linux";
   modules = [

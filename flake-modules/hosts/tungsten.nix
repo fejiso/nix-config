@@ -2,6 +2,7 @@
 import ../../lib/mk-host.nix {
   inherit inputs config;
   name = "tungsten";
+  site = "mobile";
   modules = [
     config.flake.modules.nixos.desktop
     config.flake.modules.nixos.desktop-services

@@ -1,12 +1,17 @@
 { inputs, ... }: {
   flake.modules.nixos.cli =
-{ config, lib, pkgs, hostname, ... }:
+{ config, lib, pkgs, hostname, site ? "dub", ... }:
 
 with lib;
 
 let
   buildKeys = import "${inputs.self}/lib/build-keys.nix" { inherit lib; };
   keys = buildKeys.keys;
+  siteConfig = import "${inputs.self}/lib/sites.nix";
+  harmoniaPort = siteConfig.harmoniaPort;
+  mobileProxyPort = siteConfig.mobileProxyPort;
+  isEmbedded = config.embedded.enable or false;
+  enableHarmonia = !isEmbedded;
 
   # Logical thread counts across the fleet; Nix `cores` and distributed compile
   # worker slots (icecream / sccache-dist) both use logicalCores / 2.
@@ -37,58 +42,67 @@ let
       maxJobs = 1;
       speedFactor = 4;  # Ryzen 9 5950X (32T)
       supportedFeatures = [ "kvm" "big-parallel" ];
-      alwaysOn = true;  # Always available for cache
-      # butthead is currently offline; prevent peers from stalling queries to it
-      serveCache = false;
     };
     hierro = {
       system = "x86_64-linux";
       maxJobs = 1;
       speedFactor = 3;  # Ryzen 9 3900 (24T)
       supportedFeatures = [ "kvm" "big-parallel" ];
-      alwaysOn = true;
-      # nix-serve currently accepts connections but stalls responses. Keep
-      # hierro as a builder, but stop peers from querying it as a substituter.
-      serveCache = false;
     };
     tungsten = {
       system = "x86_64-linux";
       maxJobs = 1;
       speedFactor = 3;  # Core i7-13850HX (28T)
       supportedFeatures = [ "kvm" "big-parallel" ];
-      alwaysOn = false;  # Laptop, not always on
     };
     blacktop = {
       system = "x86_64-linux";
       maxJobs = 1;
       speedFactor = 1;  # Laptop
       supportedFeatures = [ "kvm" ];
-      alwaysOn = false;  # Laptop, not always on
     };
     elitedex = {
       system = "x86_64-linux";
       maxJobs = 1;
       speedFactor = 1;
       supportedFeatures = [ "kvm" ];
-      alwaysOn = false;  # Not always on
     };
     lenovix = {
       system = "x86_64-linux";
       maxJobs = 1;
       speedFactor = 1;
       supportedFeatures = [ "kvm" ];
-      alwaysOn = false;  # Not always on
     };
   };
 
   # Build list of other hosts (exclude current host)
   otherHosts = lib.filterAttrs (name: _: name != hostname) buildHosts;
 
-  # Hosts that serve a nix-serve binary cache. Defaults to `alwaysOn`,
-  # overridable per-host.
-  cacheHosts = lib.filterAttrs
-    (name: host: name != hostname && host.alwaysOn && (host.serveCache or true))
-    buildHosts;
+  # Site-aware Harmonia binary cache substituters (lib/sites.nix):
+  #   - Priority 10: local site hub (or dynamic nearest-hub proxy on `mobile`)
+  #   - Priority 15: other Harmonia hosts in the same site (LAN peers help each other)
+  #   - Priority 40: https://cache.nixos.org (default NixOS substituter, always enabled)
+  #   - Priority 50: remote site hubs (used only for custom/tuned paths absent upstream)
+  mkHarmoniaUrl = h: prio: "http://${h}.netbird.cloud:${toString harmoniaPort}?priority=${toString prio}";
+  allSiteHubs = lib.mapAttrsToList (_: s: s.hub) siteConfig.sites;
+  defaultMobileHub = siteConfig.sites.${siteConfig.mobileDefaultSite}.hub;
+
+  substituters =
+    if site == "mobile" then
+      [ "http://127.0.0.1:${toString mobileProxyPort}?priority=10" ]
+      ++ map (h: mkHarmoniaUrl h 50) (lib.filter (h: h != hostname) allSiteHubs)
+    else
+      let
+        mySite = siteConfig.sites.${site};
+        localHub = lib.optional (mySite.hub != hostname) (mkHarmoniaUrl mySite.hub 10);
+        localPeers = map (h: mkHarmoniaUrl h 15) (
+          lib.filter (h: h != hostname && h != mySite.hub) mySite.caches
+        );
+        remoteHubs = map (h: mkHarmoniaUrl h 50) (
+          lib.filter (h: h != hostname && h != mySite.hub) allSiteHubs
+        );
+      in
+      localHub ++ localPeers ++ remoteHubs;
 
   # Convert to nix.buildMachines format
   buildMachines = lib.mapAttrsToList (name: host: {
@@ -106,13 +120,10 @@ let
       else keys.${name}.hostPublicKey;
   })) otherHosts;
 
-  # Generate substituter URLs only for hosts that actually serve a cache.
-  substituters = lib.mapAttrsToList (name: _: "http://${name}.netbird.cloud:5000") cacheHosts;
-
-  # Generate trusted public keys for all hosts
-  trustedPublicKeys = lib.flatten (lib.mapAttrsToList (name: _: 
-    if (keys.${name}.nixPublicKey or "") != "" then [ keys.${name}.nixPublicKey ] else []
-  ) buildHosts);
+  # Trust every recorded fleet binary-cache public key (all sites & hubs).
+  trustedPublicKeys = lib.flatten (lib.mapAttrsToList (_: k:
+    if (k.nixPublicKey or "") != "" then [ k.nixPublicKey ] else [ ]
+  ) keys);
 
   # System-wide SSH known_hosts entry for each fleet member that has a
   # recorded hostPublicKey. Removes the chicken-and-egg where `nix-daemon`
@@ -199,6 +210,9 @@ in
   systemd.tmpfiles.rules = [
     "d /run/nix-builders 0755 root root -"
     "f /run/nix-builders/machines 0644 root root -"
+  ] ++ lib.optionals (site == "mobile") [
+    "d /run/nix-site-cache 0755 root root -"
+    "f /run/nix-site-cache/hub 0644 root root - ${defaultMobileHub}.netbird.cloud"
   ];
 
   systemd.services.nix-builders-probe = {
@@ -278,25 +292,28 @@ in
     Match All
   '';
 
-  # Configure binary cache serving
-  services.nix-serve = {
+  # Binary cache serving via Harmonia (Rust async HTTP/2, replaces stalling Perl nix-serve).
+  # Enabled on all regular (non-embedded) hosts so any nearby cache helps site peers.
+  services.harmonia.cache = lib.mkIf enableHarmonia {
     enable = true;
-    port = 5000;
-    secretKeyFile = "/var/lib/nix-serve/cache-priv-key.pem";
+    signKeyPaths = [ "/var/lib/nix-serve/cache-priv-key.pem" ];
+    settings = {
+      bind = "[::]:${toString harmoniaPort}";
+      priority = 30;
+    };
   };
 
-  # Ensure nix-serve user/group exist for keygen service
-  users.users.nix-serve = {
-    isSystemUser = true;
-    group = "nix-serve";
+  systemd.services.harmonia = lib.mkIf enableHarmonia {
+    after = [ "nix-cache-keygen.service" ];
+    wants = [ "nix-cache-keygen.service" ];
   };
-  users.groups.nix-serve = {};
 
-  # Generate signing key if it doesn't exist
-  systemd.services.nix-serve-keygen = {
-    description = "Generate nix-serve signing key";
+  # Generate binary-cache signing key if it doesn't exist (reuses existing
+  # /var/lib/nix-serve/cache-priv-key.pem path so fleet pubkeys stay valid).
+  systemd.services.nix-cache-keygen = {
+    description = "Generate Nix binary cache signing key";
     wantedBy = [ "multi-user.target" ];
-    before = [ "nix-serve.service" ];
+    before = [ "nix-daemon.service" ] ++ lib.optional enableHarmonia "harmonia.service";
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
@@ -305,7 +322,6 @@ in
       if [ ! -f /var/lib/nix-serve/cache-priv-key.pem ]; then
         mkdir -p /var/lib/nix-serve
         ${pkgs.nix}/bin/nix-store --generate-binary-cache-key ${hostname}.netbird.cloud /var/lib/nix-serve/cache-priv-key.pem /var/lib/nix-serve/cache-pub-key.pem
-        chown nix-serve:nix-serve /var/lib/nix-serve/cache-*.pem
         chmod 600 /var/lib/nix-serve/cache-priv-key.pem
         chmod 644 /var/lib/nix-serve/cache-pub-key.pem
         echo "Generated signing keys for ${hostname}"
@@ -314,8 +330,130 @@ in
     '';
   };
 
-  # Open firewall for nix-serve
-  networking.firewall.interfaces.wt0.allowedTCPPorts = [ 5000 ];
+  # Dynamic nearest-site Harmonia router for `mobile` hosts (defaults to `dub`,
+  # measures TCP connect RTT to all site hubs every 60s, and fails fast when
+  # offline so Nix immediately falls back to https://cache.nixos.org).
+  systemd.services.nix-site-cache-probe = lib.mkIf (site == "mobile") {
+    description = "Pick nearest reachable site Harmonia hub by TCP RTT";
+    after = [ "network-online.target" "netbird.service" ];
+    wants = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = pkgs.writeShellScript "nix-site-cache-probe" ''
+        set -euo pipefail
+        exec ${pkgs.python3}/bin/python3 - <<'PY'
+        import concurrent.futures, os, socket, time
+
+        # Ordered with default site (`dub`) first so ties prefer dub.
+        hubs = [
+          "${defaultMobileHub}.netbird.cloud",
+          ${lib.concatMapStringsSep ",\n          " (h: ''"${h}.netbird.cloud"'') (lib.filter (h: h != defaultMobileHub) allSiteHubs)}
+        ]
+        port = ${toString harmoniaPort}
+
+        def probe(host):
+            t0 = time.monotonic()
+            try:
+                with socket.create_connection((host, port), timeout=1.0):
+                    return (time.monotonic() - t0, host)
+            except OSError:
+                return None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(hubs)) as ex:
+            results = [r for r in ex.map(probe, hubs) if r is not None]
+
+        # Empty string signals offline -> proxy rejects immediately so Nix falls
+        # straight through to https://cache.nixos.org without waiting.
+        chosen = min(results, key=lambda r: r[0])[1] if results else ""
+        os.makedirs("/run/nix-site-cache", exist_ok=True)
+        tmp = "/run/nix-site-cache/.hub.tmp"
+        with open(tmp, "w") as f:
+            f.write(chosen + "\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, "/run/nix-site-cache/hub")
+        PY
+      '';
+    };
+  };
+
+  systemd.timers.nix-site-cache-probe = lib.mkIf (site == "mobile") {
+    description = "Periodically re-probe nearest Harmonia site hub";
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "10s";
+      OnUnitActiveSec = "60s";
+      AccuracySec = "10s";
+    };
+  };
+
+  systemd.services.nix-site-cache-proxy = lib.mkIf (site == "mobile") {
+    description = "Loopback TCP proxy routing 127.0.0.1:${toString mobileProxyPort} to nearest site Harmonia hub";
+    after = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "simple";
+      Restart = "always";
+      RestartSec = "2s";
+      DynamicUser = true;
+      ExecStart = pkgs.writeShellScript "nix-site-cache-proxy" ''
+        exec ${pkgs.python3}/bin/python3 - <<'PY'
+        import asyncio, pathlib
+
+        HUB_FILE = pathlib.Path("/run/nix-site-cache/hub")
+        DEFAULT_HUB = "${defaultMobileHub}.netbird.cloud"
+        UPSTREAM_PORT = ${toString harmoniaPort}
+        LISTEN_PORT = ${toString mobileProxyPort}
+
+        def current_hub():
+            try:
+                return HUB_FILE.read_text().strip()
+            except OSError:
+                return DEFAULT_HUB
+
+        async def pipe(reader, writer):
+            try:
+                while True:
+                    data = await reader.read(65536)
+                    if not data:
+                        break
+                    writer.write(data)
+                    await writer.drain()
+            except Exception:
+                pass
+            finally:
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+
+        async def handle(client_r, client_w):
+            hub = current_hub()
+            if not hub:
+                client_w.close()
+                return
+            try:
+                up_r, up_w = await asyncio.wait_for(
+                    asyncio.open_connection(hub, UPSTREAM_PORT), timeout=1.5
+                )
+            except Exception:
+                client_w.close()
+                return
+            await asyncio.gather(pipe(client_r, up_w), pipe(up_r, client_w))
+
+        async def main():
+            srv = await asyncio.start_server(handle, "127.0.0.1", LISTEN_PORT)
+            async with srv:
+                await srv.serve_forever()
+
+        asyncio.run(main())
+        PY
+      '';
+    };
+  };
+
+  # Open Harmonia binary cache port on wt0 only when Harmonia is enabled
+  networking.firewall.interfaces.wt0.allowedTCPPorts = lib.mkIf enableHarmonia [ harmoniaPort ];
 }
 ;
 }

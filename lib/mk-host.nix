@@ -8,6 +8,8 @@
   config,
   # Host name: attribute name, hostname specialArg and hosts/<name>/nixos path.
   name,
+  # Geographic site: "hel", "dub", "mad", or "mobile" (dynamically picks nearest site).
+  site ? "dub",
   system ? "x86_64-linux",
   # Opt-in flake.modules.nixos.* beyond `default`.
   modules ? [ ],
@@ -16,13 +18,21 @@
   homeUser ? "z-247",
   # Colmena deploy target; null for hosts deployed by SD image instead of SSH.
   targetHost ? name,
+  # Build directly on the target host during `colmena apply` (Option 2 — e.g. fast remote hubs).
+  buildOnTarget ? false,
   # Also build flake.images.<name> from hosts/<name>/nixos/sd-image.nix.
   sdImage ? false,
 }:
 let
   lib = inputs.nixpkgs.lib;
+  siteConfig = import ./sites.nix;
+  isSiteHub = lib.any (s: s.hub == name) (lib.attrValues siteConfig.sites);
+  _checkSite =
+    assert lib.assertMsg (lib.elem site siteConfig.validSites)
+      "mk-host(${name}): invalid site '${site}', expected one of ${toString siteConfig.validSites}";
+    true;
   specialArgs = {
-    inherit inputs;
+    inherit inputs site;
     outputs = inputs.self;
     hostname = name;
   };
@@ -37,6 +47,7 @@ let
     }
     ++ [ "${inputs.self}/hosts/${name}/nixos" ];
 in
+assert _checkSite;
 {
   flake = {
     nixosConfigurations.${name} = inputs.nixpkgs.lib.nixosSystem {
@@ -46,11 +57,15 @@ in
 
     colmenaNodes.${name} = {
       deployment = {
-        inherit targetHost;
+        inherit targetHost buildOnTarget;
         targetUser = "root";
+        tags = [ site (if isSiteHub then "hubs" else "leaves") ];
       };
       imports = baseModules;
-      _module.args.hostname = name;
+      _module.args = {
+        hostname = name;
+        inherit site;
+      };
     };
   } // lib.optionalAttrs sdImage {
     images.${name} =

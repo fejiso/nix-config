@@ -3,6 +3,7 @@ let
   host = import ../../lib/mk-host.nix {
     inherit inputs config;
     name = "hammerhead";
+    site = "mobile";
     # armv7l, cross-compiled from x86 (see hosts/hammerhead/nixos).
     system = "armv7l-linux";
     modules = [

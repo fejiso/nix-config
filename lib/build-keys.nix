@@ -45,5 +45,16 @@
       hostPublicKey = "AAAAC3NzaC1lZDI1NTE5AAAAIEn1DP+kHksaontaHzq3jN9m8+VIWFGOK/jlVo3ENdDI";
       nixPublicKey = "";
     };
+    hispanas = {
+      hostPublicKey = "AAAAC3NzaC1lZDI1NTE5AAAAICzC0DNxw+lrSBF/lgGMKY2eZJWm1KD1FP47sdakZP9Z";
+      # Populate from `cat /var/lib/nix-serve/cache-pub-key.pem` on hispanas so
+      # locally built mad paths are trusted across the fleet (upstream/hub-signed
+      # paths served by hispanas Harmonia are already trusted immediately).
+      nixPublicKey = "";
+    };
+    snuffles = {
+      hostPublicKey = "AAAAC3NzaC1lZDI1NTE5AAAAIOt+r0UbKvmpLwz13qBbxlHyuL0BZ9sg2/L83Q4FA75S";
+      nixPublicKey = "";
+    };
   };
 }

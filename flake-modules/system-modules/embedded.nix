@@ -118,7 +118,6 @@
       programs.nix-ld.enable = lib.mkForce false;
       services.kmscon.enable = lib.mkForce false;
       fonts.fontconfig.enable = lib.mkForce false;
-      services.nix-serve.enable = lib.mkForce false;
       hardware.enableRedistributableFirmware = lib.mkForce false;
       hardware.firmware = lib.mkForce [ ];
 
