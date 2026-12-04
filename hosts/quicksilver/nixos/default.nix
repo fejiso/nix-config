@@ -17,7 +17,6 @@
     swapSize = "8G";
   };
 
-  boot.initrd.systemd.enable = true;
   boot.initrd.compressor = "zstd";
 
   # Intel Core 2 Duo SU7300 (Penryn, SSE4.1 — no SSE4.2/POPCNT/AVX):

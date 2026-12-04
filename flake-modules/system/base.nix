@@ -132,25 +132,21 @@
       keyMap = "us";
     };
 
-    # kmscon - modern TTY with TrueType/emoji support
+    # kmscon - modern TTY with TrueType/emoji support (NixOS 26.11 config schema)
     services.kmscon = {
       enable = lib.mkDefault true;
-      # Software rendering: kmscon's GL renderer segfaults against the nvidia
-      # driver, crashing every secondary VT. CPU-rendered consoles are fine.
-      hwRender = false;
-      fonts = [
-        { name = "FiraCode Nerd Font Mono"; package = pkgs.nerd-fonts.fira-code; }
+      config = {
+        # Software rendering: kmscon's GL renderer segfaults against the nvidia
+        # driver, crashing every secondary VT. CPU-rendered consoles are fine.
+        hwaccel = false;
         # Monochrome (outline) emoji — kmscon's freetype renderer SEGVs on
         # color/bitmap CBDT glyphs (Noto Color Emoji), so use Noto Emoji.
-        { name = "Noto Emoji"; package = pkgs.noto-fonts-monochrome-emoji; }
-      ];
-      # Use the pango engine, not kmscon's freetype backend: the latter
-      # SEGVs in render_glyph against freetype 2.14 (it's deprecated/removed
-      # upstream). pango renders via mod-pango.so and avoids the crash.
-      extraConfig = ''
-        font-size=14
-        font-engine=pango
-      '';
+        font-name = "FiraCode Nerd Font Mono, Noto Emoji";
+        font-size = 14;
+        # Use the pango engine, not kmscon's freetype backend: the latter
+        # SEGVs in render_glyph against freetype 2.14 (removed upstream).
+        font-engine = "pango";
+      };
     };
     services.xserver.xkb = {
       layout = "us";
@@ -257,12 +253,12 @@
     };
 
     # Journald optimization for SSD longevity (volatile systems override)
-    services.journald.extraConfig = lib.mkDefault ''
-      Compress=yes
-      SystemMaxUse=500M
-      SystemMaxFileSize=50M
-      MaxRetentionSec=1month
-    '';
+    services.journald.settings.Journal = lib.mkDefault {
+      Compress = "yes";
+      SystemMaxUse = "500M";
+      SystemMaxFileSize = "50M";
+      MaxRetentionSec = "1month";
+    };
 
     services.dbus.enable = true;
     services.openssh.enable = true;
@@ -278,6 +274,7 @@
       noto-fonts
       noto-fonts-cjk-sans
       noto-fonts-color-emoji
+      noto-fonts-monochrome-emoji
       nerd-fonts.fira-code
       fira-code
     ];

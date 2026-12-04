@@ -77,7 +77,6 @@
   # Boot configuration
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
-  boot.initrd.systemd.enable = true;
   boot.initrd.compressor = "xz";
 
   # Swap configuration with hibernation support
@@ -141,21 +140,8 @@
     };
   };
 
-  # Ensure setuid wrappers for rootless podman
-  security.wrappers = {
-    newuidmap = {
-      source = "${pkgs.shadow}/bin/newuidmap";
-      setuid = true;
-      owner = "root";
-      group = "root";
-    };
-    newgidmap = {
-      source = "${pkgs.shadow}/bin/newgidmap";
-      setuid = true;
-      owner = "root";
-      group = "root";
-    };
-  };
+  # Note: NixOS 26.11 provides capability-based newuidmap/newgidmap wrappers
+  # (cap_setuid+ep / cap_setgid+ep) in shadow.nix for rootless podman.
 
   # Configure containers.conf for pasta networking
   virtualisation.containers.containersConf.settings = {

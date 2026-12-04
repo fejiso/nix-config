@@ -51,15 +51,25 @@ in {
     };
   };
 
-  # I2P daemon
+  # I2P daemon (NixOS 26.11 freeform settings schema)
   services.i2pd = {
     enable = true;
-    ifname4 = "eth0";
-    address = "0.0.0.0";
-    proto = {
-      http.enable = true;
-      socksProxy.enable = true;
-      httpProxy.enable = true;
+    # ifname4 = "eth0" does not exist in the Nix build sandbox.
+    checkConfig = false;
+    settings = {
+      ifname4 = "eth0";
+      http = {
+        enabled = true;
+        address = "0.0.0.0";
+      };
+      httpproxy = {
+        enabled = true;
+        address = "0.0.0.0";
+      };
+      socksproxy = {
+        enabled = true;
+        address = "0.0.0.0";
+      };
     };
   };
 

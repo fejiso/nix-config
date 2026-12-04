@@ -94,7 +94,7 @@
         set -euo pipefail
         for _ in $(seq 1 60); do
           ip4=$(${pkgs.iproute2}/bin/ip -4 -o addr show dev ${lib.escapeShellArg cfg.interface} 2>/dev/null \
-            | ${pkgs.gawk}/bin/awk '{split($4, a, "/"); print a[1]; exit}')
+            | ${pkgs.gawk}/bin/awk '{split($4, a, "/"); print a[1]; exit}' || true)
           if [ -n "''${ip4:-}" ]; then
             exit 0
           fi

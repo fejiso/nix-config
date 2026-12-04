@@ -9,13 +9,14 @@
   # growPartition + x-systemd.growfs — no ext4 + convert-on-firstboot dance.
 
   # Runtime (and image) system config.
-  flake.modules.nixos.sd-image-btrfs = { pkgs, ... }: {
+  flake.modules.nixos.sd-image-btrfs = { lib, pkgs, ... }: {
     boot.loader.grub.enable = false;
     boot.loader.generic-extlinux-compatible.enable = true;
 
     # Grow the root partition to fill the card, then grow the btrfs onto it
     # (filesystem-agnostic, unlike the sd-image module's ext4-only expandOnBoot).
-    boot.growPartition = true;
+    # Gated to 64-bit: cloud-utils pulls qemu-utils 11.x which dropped 32-bit hosts (armv7l).
+    boot.growPartition = lib.mkDefault pkgs.stdenv.hostPlatform.is64bit;
 
     # SD-card longevity mount options: zstd compresses data before it hits the
     # flash (fewer bytes written = less write amplification), commit=120 batches

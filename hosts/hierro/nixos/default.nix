@@ -19,7 +19,6 @@
   # Boot configuration
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
-  boot.initrd.systemd.enable = true;
   boot.initrd.compressor = "xz";
   
   # Disable desktop/wayland services for server

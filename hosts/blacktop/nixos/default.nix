@@ -40,7 +40,6 @@
   # Boot & declarative disk layout (LUKS2 + Btrfs @/@home/@nix/@log/@swap via disko)
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
-  boot.initrd.systemd.enable = true;
   boot.initrd.compressor = "xz";
   boot.loader.systemd-boot.configurationLimit = 3;
 

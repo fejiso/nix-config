@@ -3,7 +3,7 @@
     home.packages = with pkgs; [
       htop btop hwatch tree pstree wget curl unzip zip jq ripgrep fd bat eza zoxide broot fzf nmap
       zellij fish weechat
-      git git-annex gh direnv colmena
+      git (if pkgs.stdenv.hostPlatform.isx86_64 then git-annex else pkgs.unstable.git-annex) gh direnv colmena
       vim nano
       f3
       mtr pfetch hyfetch fastfetch iperf3 rclone

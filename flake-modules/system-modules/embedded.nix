@@ -80,10 +80,10 @@
       # 25% of RAM) and journald fully volatile (capped at 30M of runtime RAM).
       boot.tmp.useTmpfs = true;
       boot.tmp.tmpfsSize = "25%";
-      services.journald.extraConfig = ''
-        Storage=volatile
-        RuntimeMaxUse=30M
-      '';
+      services.journald.settings.Journal = {
+        Storage = "volatile";
+        RuntimeMaxUse = "30M";
+      };
       services.fstrim.enable = lib.mkDefault true;
       boot.tmp.cleanOnBoot = true;
 
@@ -107,7 +107,6 @@
         echo "=== Nix GC done ==="
       '';
       nix.settings = {
-        max-jobs = lib.mkDefault 2;
         cores = lib.mkDefault 2;
       };
     })
@@ -128,6 +127,12 @@
       # Allow it to evaluate (per nixpkgs' problems.handlers API) instead of
       # refusing — this is the single fix for the cascade of efivar eval errors.
       nixpkgs.config.problems.handlers.efivar.broken = "warn";
+    })
+
+    # NixOS 26.11: boot.growPartition pulls cloud-utils -> qemu-utils 11.x,
+    # which dropped 32-bit host platforms (armv7l: z-turn, austin, ford, etc.).
+    (lib.mkIf (config.embedded.enable && !pkgs.stdenv.hostPlatform.is64bit) {
+      boot.growPartition = lib.mkForce false;
     })
   ];
 }

@@ -103,10 +103,10 @@ with lib;
         ];
         
         # Ensure proper logging in containers
-        services.journald.extraConfig = ''
-          Storage=volatile
-          ForwardToConsole=no
-        '';
+        services.journald.settings.Journal = {
+          Storage = "volatile";
+          ForwardToConsole = "no";
+        };
       };
     }) (filterAttrs (_: container: container.enable) config.services.nspawn-containers.containers);
     
