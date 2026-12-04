@@ -7,18 +7,24 @@
 {
   services.netbird = {
     enable = true;
-    # Enable Rosenpass post-quantum hybrid WireGuard key exchange (permissive during
-    # rollout so peers without Rosenpass yet, e.g. phones/older routers, stay reachable).
+    # Explicitly disable Rosenpass so preStart overwrites any previously persisted
+    # RosenpassEnabled=true in /var/lib/netbird/config.json (upstream deprecated
+    # Rosenpass in v0.82.0, and NixOS's wt0 firewall drops its random UDP ports).
     clients.default.config = {
-      RosenpassEnabled = true;
-      RosenpassPermissive = true;
+      RosenpassEnabled = false;
+      RosenpassPermissive = false;
     };
   };
 
   # Prevent netbird from auto-generating /etc/ssh/ssh_config.d/99-netbird.conf,
   # which forces ProxyCommand `netbird ssh proxy` for all *.netbird.cloud hosts
   # and breaks distributed nix builds (host-key mismatch vs nix-ssh's OpenSSH).
-  systemd.services.netbird.environment.NB_DISABLE_SSH_CONFIG = "true";
+  systemd.services.netbird = {
+    environment.NB_DISABLE_SSH_CONFIG = "true";
+    restartTriggers = [
+      config.environment.etc."netbird/config.d/50-nixos.json".source
+    ];
+  };
 
   # systemd-resolved (required for Netbird DNS) is configured in networking.nix.
 
@@ -33,7 +39,7 @@
       Type = "oneshot";
       RemainAfterExit = true;
       User = "root";
-      ExecStart = "${pkgs.bash}/bin/bash -c '${pkgs.netbird}/bin/netbird up --enable-rosenpass --rosenpass-permissive --setup-key \"$(cat ${config.sops.secrets.netbird-setup-key.path})\"'";
+      ExecStart = "${pkgs.bash}/bin/bash -c '${pkgs.netbird}/bin/netbird up --setup-key \"$(cat ${config.sops.secrets.netbird-setup-key.path})\"'";
     };
   };
 

@@ -58,28 +58,6 @@ index 8e11111..8e22222 100644
        endpointHost = "10.2.3.1";
        allowedIps = [ "10.200.0.0/24" ];
      };
-diff --git a/routers/modules/netbird.nix b/routers/modules/netbird.nix
-index 8e11111..8e22222 100644
---- a/routers/modules/netbird.nix
-+++ b/routers/modules/netbird.nix
-@@ -51,13 +51,14 @@ in
-           # via /etc/rc.local so wiped/invalid tokens self-heal.
-           TAG=netbird-provision
-           log() { logger -t "$TAG" "$*"; }
--          netbird status 2>/dev/null | grep -q "Management: Connected" && exit 0
-+          STATUS="$(netbird status 2>/dev/null || true)"
-+          echo "$STATUS" | grep -q "Management: Connected" && echo "$STATUS" | grep -q "Quantum-Resistant: true" && exit 0
-           KEY="$(uci -q get netbird_provision.main.setup_key)"
-           HOST="$(uci -q get netbird_provision.main.hostname)"
-           [ -n "$KEY" ] || { log "no setup key configured"; exit 1; }
--          log "registering as $HOST"
-+          log "registering as $HOST (Rosenpass PQ permissive)"
-           netbird down >/dev/null 2>&1
--          if netbird up --setup-key "$KEY" --management-url https://api.netbird.io --hostname "$HOST"; then
-+          if netbird up --enable-rosenpass --rosenpass-permissive --setup-key "$KEY" --management-url https://api.netbird.io --hostname "$HOST"; then
-             log "connected"
-           else
-             log "registration FAILED"
 diff --git a/routers/modules/wg-spoke.nix b/routers/modules/wg-spoke.nix
 index 8e11111..8e22222 100644
 --- a/routers/modules/wg-spoke.nix
