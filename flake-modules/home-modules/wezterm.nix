@@ -12,10 +12,10 @@
       config.font_size = 12.0
       config.window_background_opacity = 0.8
       config.text_background_opacity = 1.0
-      ${if pkgs.stdenv.isLinux then "config.enable_wayland = true" else ""}
+      ${if pkgs.stdenv.hostPlatform.isLinux then "config.enable_wayland = true" else ""}
       config.window_decorations = "NONE"
     
-      ${if pkgs.stdenv.isLinux then ''
+      ${if pkgs.stdenv.hostPlatform.isLinux then ''
       -- Clipboard configuration for Linux/Wayland
       config.keys = {
         {

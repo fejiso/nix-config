@@ -29,36 +29,19 @@ let
     );
 
   # Wrap an arbitrary GNU stdenv (e.g. pkgs.stdenv or cudaPackages.backendStdenv)
-  # with two-tier ccache (local L1 + fleet wt0 Valkey L2) + opportunistic Icecream
-  # distributed compilation via /run/icecc/iceccd.socket.
-  mkIceccStdenvFor = rootPkgs: pkgs: targetStdenv:
+  # with local-only ccache (/var/cache/ccache).
+  mkCcacheStdenvFor = rootPkgs: pkgs: targetStdenv:
     let
       lib = pkgs.lib;
-      icecreamPkg = rootPkgs.icecream;
       ccachePkg = rootPkgs.ccache;
       unwrappedGCC = targetStdenv.cc.cc;
 
-      # Pure Nix-built Icecream compiler environment archive (<md5>.tar.zst) for
-      # this stdenv's exact unwrapped GCC/G++, shipped by iceccd to remote peers.
-      iceccEnv = pkgs.runCommand "icecc-env-${unwrappedGCC.version}" { } ''
-        mkdir -p "$out"
-        cd "$out"
-        "${icecreamPkg}/bin/icecc-create-env" \
-          --gcc "${unwrappedGCC}/bin/gcc" "${unwrappedGCC}/bin/g++" \
-          --compression zstd
-        tarfile=$(ls *.tar.zst)
-        ln -s "$tarfile" env.tar.zst
-      '';
-
       # Mirror nixpkgs' ccache.links / ccacheStdenv pattern: stdenv.cc (cc-wrapper)
       # expands all /nix/store header/lib paths + -march flags first, then invokes
-      # our inner wrapper:
-      #   1. Two-tier ccache (local /var/cache/ccache L1 + fleet wt0 Valkey L2 via
-      #      /run/ccache/l2.sock when /run/ccache/online is present).
-      #   2. On ccache miss, CCACHE_PREFIX dispatches over /run/icecc/iceccd.socket
-      #      when local icecc-daemon is up, or falls back to unwrapped GCC.
-      iceccLinks = targetStdenv.mkDerivation {
-        pname = "icecc-links";
+      # our inner wrapper using local /var/cache/ccache (falling back cleanly to
+      # unwrapped GCC when /var/cache/ccache is absent or unwritable).
+      ccacheLinks = targetStdenv.mkDerivation {
+        pname = "ccache-links";
         inherit (unwrappedGCC) version;
         passthru = {
           isClang = unwrappedGCC.isClang or false;
@@ -78,28 +61,10 @@ let
               ) "${unwrappedGCC.targetConfig}-";
           in
           ''
-            mkdir -p "$out/bin" "$out/libexec"
-
-            for mode in gcc g++; do
-              cat > "$out/libexec/icecc-prefix-$mode" <<EOF
-            #!${pkgs.runtimeShell}
-            real_cc="\$1"
-            shift
-            if [ -S /run/icecc/iceccd.socket ]; then
-              export ICECC_VERSION="${iceccEnv}/env.tar.zst"
-              export ICECC_TEST_SOCKET="/run/icecc/iceccd.socket"
-              export ICECC_CC="\$real_cc"
-              export ICECC_CXX="\$real_cc"
-              exec "${icecreamPkg}/bin/icecc" "$mode" "\$@"
-            fi
-            exec "\$real_cc" "\$@"
-            EOF
-              chmod +x "$out/libexec/icecc-prefix-$mode"
-            done
+            mkdir -p "$out/bin"
 
             wrapCompiler() {
               local short="$1"
-              local mode="$2" # "gcc" or "g++"
               local cname="${targetPrefix}$short"
               if [ -x "${unwrappedGCC}/bin/$cname" ]; then
                 cat > "$out/bin/$cname" <<EOF
@@ -113,23 +78,18 @@ let
               export CCACHE_COMPILERCHECK="string:${unwrappedGCC.outPath}"
               export CCACHE_MAXSIZE="20G"
               export CCACHE_COMPRESS="1"
-              export CCACHE_PREFIX="$out/libexec/icecc-prefix-$mode"
-              if [ -S /run/ccache/l2.sock ] && [ -e /run/ccache/online ]; then
-                export CCACHE_REMOTE_STORAGE="redis+unix:///run/ccache/l2.sock request-timeout=2s data-timeout=3s"
-                export CCACHE_RESHARE="1"
-              fi
               exec "${ccachePkg}/bin/ccache" "${unwrappedGCC}/bin/$cname" "\$@"
             fi
-            exec "$out/libexec/icecc-prefix-$mode" "${unwrappedGCC}/bin/$cname" "\$@"
+            exec "${unwrappedGCC}/bin/$cname" "\$@"
             EOF
                 chmod +x "$out/bin/$cname"
               fi
             }
 
-            wrapCompiler cc  gcc
-            wrapCompiler gcc gcc
-            wrapCompiler c++ g++
-            wrapCompiler g++ g++
+            wrapCompiler cc
+            wrapCompiler gcc
+            wrapCompiler c++
+            wrapCompiler g++
 
             for executable in $(ls "${unwrappedGCC}/bin"); do
               if [ ! -x "$out/bin/$executable" ]; then
@@ -143,16 +103,15 @@ let
       };
     in
     pkgs.overrideCC targetStdenv (targetStdenv.cc.override {
-      cc = iceccLinks;
+      cc = ccacheLinks;
     });
 
   # Build a lazy package scope that injects -march/-mtune (C/C++), target-cpu
-  # (Rust/Crane), GOAMD64 (Go), and opportunistic Icecream distributed C/C++
-  # compilation (via /run/icecc/iceccd.socket when active) ONLY into derivations
-  # explicitly pulled from the scope (pkgs.cpuTune.<pkg> or pkgs.groupTune.<pkg>),
-  # avoiding global stdenv / reverse-dependency rebuild cascades.
-  # When arch is null/empty (or when cross-compiling), returns `pkgs` unchanged
-  # so unconfigured hosts hit cache.nixos.org 100%.
+  # (Rust/Crane), GOAMD64 (Go), and local ccache (/var/cache/ccache) ONLY into
+  # derivations explicitly pulled from the scope (pkgs.cpuTune.<pkg> or
+  # pkgs.groupTune.<pkg>), avoiding global stdenv / reverse-dependency rebuild
+  # cascades. When arch is null/empty (or when cross-compiling), returns `pkgs`
+  # unchanged so unconfigured hosts hit cache.nixos.org 100%.
   mkTunedScopeWith = rootPkgs: pkgs: arch:
     let
       lib = pkgs.lib;
@@ -166,21 +125,21 @@ let
         else if builtins.elem arch [ "x86-64-v2" "nehalem" "westmere" "sandybridge" "ivybridge" ] then "v2"
         else "v1";
 
-      iceccStdenv = mkIceccStdenvFor rootPkgs pkgs pkgs.stdenv;
+      ccacheStdenv = mkCcacheStdenvFor rootPkgs pkgs pkgs.stdenv;
 
       tunePkg = pkg:
         if !(lib.isDerivation pkg) || !(pkg ? overrideAttrs) then pkg
         else
           let
-            canUseIceccStdenv =
+            canUseCcacheStdenv =
               isX86_64
               && (pkgs.stdenv.cc.isGNU or false)
               && (pkg ? override)
               && ((builtins.tryEval (lib.functionArgs pkg.override)).value ? stdenv)
               && !(pkg.cudaSupport or false);
             basePkg =
-              if canUseIceccStdenv
-              then pkg.override { stdenv = iceccStdenv; }
+              if canUseCcacheStdenv
+              then pkg.override { stdenv = ccacheStdenv; }
               else pkg;
             tuned = basePkg.overrideAttrs (old:
               let
@@ -217,47 +176,15 @@ let
                 cranePatch = lib.optionalAttrs (old ? cargoArtifacts && lib.isDerivation old.cargoArtifacts) {
                   cargoArtifacts = tunePkg old.cargoArtifacts;
                 };
-                # Dynamic online-host compile scaling + local link/load throttling:
-                #   1. CMake + Ninja: size `compile` to `/run/icecc/online-cores` (when
-                #      using `iceccStdenv` and local `iceccd` is up) while keeping `link=2`
-                #      so concurrent `ld` invocations never blow up RAM.
-                #   2. Icecream-capable builds (`canUseIceccStdenv`): scale `NIX_BUILD_CORES`
-                #      at runtime to `/run/icecc/online-cores` (clamped to local GiB RAM by
-                #      `distributed-compile-probe`), and pass `-l <localCores>` to GNU Make
-                #      builds so local link/preprocess load stays bounded.
-                #   3. Non-icecc builds (e.g. Rust, CUDA): keep `NIX_BUILD_CORES` at local `cores`.
+                # Keep CMake+Ninja link jobs bounded to `link=2` so concurrent `ld`
+                # invocations never blow up RAM while allowing multiple Nix builds.
                 parallelPoolPatch = {
                   preConfigure = ''
                     if [ -z "''${dontUseCmakeConfigure:-}" ] && command -v ninja >/dev/null 2>&1 && [ -z "''${dontUseNinjaBuild:-}" ]; then
-                      ${lib.optionalString canUseIceccStdenv ''
-                        _icecc_cores="''${NIX_BUILD_CORES:-2}"
-                        if [ -S /run/icecc/iceccd.socket ] && [ -r /run/icecc/online-cores ]; then
-                          read -r _online < /run/icecc/online-cores || true
-                          if [[ "''${_online:-}" =~ ^[0-9]+$ ]] && [ "$_online" -gt "$_icecc_cores" ]; then
-                            _icecc_cores="$_online"
-                          fi
-                        fi
-                        prependToVar cmakeFlags "-DCMAKE_JOB_POOLS:STRING=compile=''${_icecc_cores};link=2"
-                        prependToVar cmakeFlags "-DCMAKE_JOB_POOL_COMPILE:STRING=compile"
-                      ''}${lib.optionalString (!canUseIceccStdenv) ''
-                        prependToVar cmakeFlags "-DCMAKE_JOB_POOLS:STRING=link=2"
-                      ''}
+                      prependToVar cmakeFlags "-DCMAKE_JOB_POOLS:STRING=link=2"
                       prependToVar cmakeFlags "-DCMAKE_JOB_POOL_LINK:STRING=link"
                     fi
                   '' + (old.preConfigure or "");
-                } // lib.optionalAttrs canUseIceccStdenv {
-                  preBuild = ''
-                    if [ -S /run/icecc/iceccd.socket ] && [ -r /run/icecc/online-cores ] && [ "''${enableParallelBuilding:-1}" = "1" ]; then
-                      _local_cores="''${NIX_BUILD_CORES:-2}"
-                      read -r _online_cores < /run/icecc/online-cores || true
-                      if [[ "''${_online_cores:-}" =~ ^[0-9]+$ ]] && [ "$_online_cores" -gt "$_local_cores" ]; then
-                        export NIX_BUILD_CORES="$_online_cores"
-                        if ! [ -f build.ninja ] || [ -n "''${dontUseNinjaBuild:-}" ]; then
-                          prependToVar makeFlags "-l ''${_local_cores}"
-                        fi
-                      fi
-                    fi
-                  '' + (old.preBuild or "");
                 };
               in
               envPatch // cranePatch // parallelPoolPatch
@@ -531,41 +458,13 @@ in {
       };
     });
 
-    # Upstream icecream's icecc-create-env hardcodes FHS paths (/usr/bin/md5sum,
-    # /bin/true) that don't exist on NixOS, producing an unverified ".tar.zst"
-    # with an empty MD5 prefix. Patch in coreutils + runtime tool PATH.
-    icecream = prev.icecream.overrideAttrs (old: {
-      nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ prev.makeWrapper ];
-      postPatch = (old.postPatch or "") + ''
-        # Upstream bug: after accept() sets `next_listen = time(nullptr) + 1`, if
-        # a connection closes within the same second, listen_fd is omitted from
-        # pollfds while `timeout` can be 3600s, wedging accept() for up to an hour.
-        substituteInPlace scheduler/scheduler.cpp \
-          --replace-fail 'if (time(nullptr) >= next_listen) {' \
-            'if (time(nullptr) < next_listen && timeout > 1) timeout = 1; if (time(nullptr) >= next_listen) {'
-      '';
-      postFixup = (old.postFixup or "") + ''
-        substituteInPlace "$out/bin/icecc-create-env" \
-          --replace-fail 'for file in /usr/bin/md5sum' 'for file in ${prev.coreutils}/bin/md5sum /usr/bin/md5sum' \
-          --replace-fail 'if test -x /bin/true; then' 'if test -x ${prev.coreutils}/bin/true; then' \
-          --replace-fail 'add_file /bin/true' 'add_file ${prev.coreutils}/bin/true /bin/true'
-        wrapProgram "$out/bin/icecc-create-env" \
-          --prefix PATH : "${prev.lib.makeBinPath (with prev; [
-            coreutils gnutar zstd gzip bzip2 xz file findutils gnused gnugrep gawk glibc.bin
-          ])}"
-      '';
-    });
-
-    # sccache built with distributed client + scheduler + build-server support.
-    sccache-dist = prev.sccache.override { distributed = true; };
-
     # Baseline no-op tuning scopes (overridden per NixOS host by
     # flake-modules/system/cpu-tune.nix when hardware.cpu.tune.{cpu,group} is set).
     # Unconfigured hosts, cross-compiled targets, and standalone Home Manager
     # configs default to stock x86_64-linux / cache.nixos.org.
     tune = prev.tune or (x: x);
-    mkIceccStdenv = mkIceccStdenvFor final final;
-    mkIceccStdenvUnstable = mkIceccStdenvFor final final.unstable;
+    mkCcacheStdenv = mkCcacheStdenvFor final final;
+    mkCcacheStdenvUnstable = mkCcacheStdenvFor final final.unstable;
     mkTunedScope = mkTunedScopeWith final final;
     cpuTune = prev.cpuTune or final;
     groupTune = prev.groupTune or final;

@@ -13,8 +13,12 @@ let
   isEmbedded = config.embedded.enable or false;
   enableHarmonia = !isEmbedded;
 
-  # Logical thread counts across the fleet; Nix `cores` and distributed compile
-  # worker slots (icecream / sccache-dist) both use logicalCores / 2.
+  isNativeX86_64 =
+    pkgs.stdenv.buildPlatform == pkgs.stdenv.hostPlatform
+    && pkgs.stdenv.hostPlatform.isx86_64;
+
+  # Logical thread counts across the fleet; Nix `cores` and `builders.slice`
+  # CPUQuota both use logicalCores / 2 so half the machine stays free.
   logicalCoresByHost = {
     butthead = 32; # Ryzen 9 5950X (16C/32T) -> 16
     tungsten = 28; # Core i7-13850HX (8P+12E, 28T) -> 14
@@ -33,45 +37,28 @@ let
     then builtins.div logicalCoresByHost.${hostname} 2
     else 2;
 
-  # Define all build machines with their capabilities
-  # maxJobs = 1 on every host so `maxJobs * cores` never multiplies compiler
-  # memory footprints (each single package gets `logicalCores / 2` threads).
+  # Define Nix remote build machines (fast tier only: 24–32T hosts).
+  # `builders.slice` caps combined CPU (50%) and RAM (65% high / 80% max), so
+  # running 2–3 derivations concurrently on the big hosts saturates them when
+  # one derivation hits a single-threaded straggler or test suite.
   buildHosts = {
     butthead = {
       system = "x86_64-linux";
-      maxJobs = 1;
-      speedFactor = 4;  # Ryzen 9 5950X (32T)
+      maxJobs = 3;
+      speedFactor = 4;  # Ryzen 9 5950X (32T, 64 GB)
       supportedFeatures = [ "kvm" "big-parallel" ];
     };
     hierro = {
       system = "x86_64-linux";
-      maxJobs = 1;
-      speedFactor = 3;  # Ryzen 9 3900 (24T)
+      maxJobs = 3;
+      speedFactor = 3;  # Ryzen 9 3900 (24T, 128 GB)
       supportedFeatures = [ "kvm" "big-parallel" ];
     };
     tungsten = {
       system = "x86_64-linux";
-      maxJobs = 1;
-      speedFactor = 3;  # Core i7-13850HX (28T)
+      maxJobs = 2;
+      speedFactor = 3;  # Core i7-13850HX (28T, 32 GB)
       supportedFeatures = [ "kvm" "big-parallel" ];
-    };
-    blacktop = {
-      system = "x86_64-linux";
-      maxJobs = 1;
-      speedFactor = 1;  # Laptop
-      supportedFeatures = [ "kvm" ];
-    };
-    elitedex = {
-      system = "x86_64-linux";
-      maxJobs = 1;
-      speedFactor = 1;
-      supportedFeatures = [ "kvm" ];
-    };
-    lenovix = {
-      system = "x86_64-linux";
-      maxJobs = 1;
-      speedFactor = 1;
-      supportedFeatures = [ "kvm" ];
     };
   };
 
@@ -104,6 +91,36 @@ let
       in
       localHub ++ localPeers ++ remoteHubs;
 
+  # Pure-Nix RFC 4648 base64 encoder for ASCII strings (avoids IFD).
+  # Nix's `/etc/nix/machines` field 8 (`publicHostKey`) expects the base64
+  # encoding of the full OpenSSH public key line (`base64 -w0 ssh_host_*_key.pub`),
+  # NOT the raw ed25519 key blob — Nix base64-decodes field 8 verbatim into a
+  # temporary `UserKnownHostsFile` passed to ssh.
+  toBase64 = str:
+    let
+      alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+      b64Char = idx: builtins.substring idx 1 alphabet;
+      len = builtins.stringLength str;
+      bytes = builtins.genList (i: lib.strings.charToInt (builtins.substring i 1 str)) len;
+      numChunks = (len + 2) / 3;
+      encodeChunk = chunkIdx:
+        let
+          i = chunkIdx * 3;
+          b0 = builtins.elemAt bytes i;
+          has1 = i + 1 < len;
+          has2 = i + 2 < len;
+          b1 = if has1 then builtins.elemAt bytes (i + 1) else 0;
+          b2 = if has2 then builtins.elemAt bytes (i + 2) else 0;
+          n = b0 * 65536 + b1 * 256 + b2;
+          c0 = b64Char (n / 262144);
+          c1 = b64Char (lib.mod (n / 4096) 64);
+          c2 = if has1 then b64Char (lib.mod (n / 64) 64) else "=";
+          c3 = if has2 then b64Char (lib.mod n 64) else "=";
+        in
+        c0 + c1 + c2 + c3;
+    in
+    builtins.concatStringsSep "" (builtins.genList encodeChunk numChunks);
+
   # Convert to nix.buildMachines format
   buildMachines = lib.mapAttrsToList (name: host: {
     hostName = "${name}.netbird.cloud";
@@ -114,11 +131,15 @@ let
     speedFactor = host.speedFactor;
     supportedFeatures = host.supportedFeatures;
     protocol = host.protocol or "ssh-ng";
-  } // (lib.optionalAttrs ((keys.${name}.hostPublicKey or "") != "") {
-    publicHostKey = if lib.hasPrefix "ssh-ed25519 " keys.${name}.hostPublicKey
-      then lib.substring 12 (lib.stringLength keys.${name}.hostPublicKey) keys.${name}.hostPublicKey
-      else keys.${name}.hostPublicKey;
-  })) otherHosts;
+  } // (lib.optionalAttrs ((keys.${name}.hostPublicKey or "") != "") (
+    let
+      rawKey = keys.${name}.hostPublicKey;
+      fullPubKey = if lib.hasPrefix "ssh-ed25519 " rawKey then rawKey else "ssh-ed25519 ${rawKey}";
+    in
+    {
+      publicHostKey = toBase64 fullPubKey;
+    }
+  ))) otherHosts;
 
   # Trust every recorded fleet binary-cache public key (all sites & hubs).
   trustedPublicKeys = lib.flatten (lib.mapAttrsToList (_: k:
@@ -131,9 +152,9 @@ let
   knownHostsConfig = lib.mapAttrs' (name: host:
     lib.nameValuePair "fleet-${name}" {
       hostNames = [ "${name}.netbird.cloud" ];
-      publicKey = "ssh-ed25519 ${keys.${name}.hostPublicKey}";
+      publicKey = "ssh-ed25519 ${host.hostPublicKey}";
     }
-  ) (lib.filterAttrs (name: _: (keys.${name}.hostPublicKey or "") != "") buildHosts);
+  ) (lib.filterAttrs (_: k: (k.hostPublicKey or "") != "") keys);
 
 in
 {
@@ -155,13 +176,15 @@ in
     fallback = true;
     narinfo-cache-negative-ttl = 10;
     warn-dirty = false;
-    # Keep 1 derivation per host at a time (`1 * logicalCores/2` threads) so
-    # multiple C++/Rust builds never multiply RAM usage and trigger OOM.
-    max-jobs = lib.mkDefault 1;
+    # Match local max-jobs to the host's buildHosts concurrency (3 on butthead/
+    # hierro, 2 on tungsten, 1 on smaller hosts); builders.slice caps CPU/RAM.
+    max-jobs = lib.mkDefault (
+      if buildHosts ? ${hostname} then buildHosts.${hostname}.maxJobs else 1
+    );
     # Cores per build job (logicalCores / 2 on each host).
     cores = halfLogicalCores;
-    # Expose optional Icecream & two-tier ccache sockets/dirs into strict Nix sandboxes (`?` = skip if absent).
-    extra-sandbox-paths = [ "/run/icecc?" "/run/ccache?" "/var/cache/ccache?" ];
+    # Expose local ccache dir into strict Nix sandboxes (`?` = skip if absent).
+    extra-sandbox-paths = [ "/var/cache/ccache?" ];
     # Allow z-247 user to be a trusted user for remote builds. `nix-ssh` (the
     # locked role account remote builders connect as) must also be trusted so
     # it can receive *unsigned* build-input pushes over `nix-store --serve`.
@@ -178,22 +201,33 @@ in
     trusted-public-keys = trustedPublicKeys;
   };
 
-  # Shared CPU- and memory-bounded cgroup slice for all local & distributed build
-  # daemons (nix-daemon, icecc-daemon, sccache-dist-server):
-  #   - CPUQuota = (logicalCores / 2) * 100%: caps combined CPU across all three
-  #     daemons so the other half of the machine's threads stays completely free.
+  # Shared CPU- and memory-bounded cgroup slice for Nix builds:
+  #   - CPUQuota = (logicalCores / 2) * 100%: caps combined build CPU so the
+  #     other half of the machine's threads stays completely free.
   #   - MemoryHigh = 65%: kernel throttles compiler allocations & reclaims into
   #     zswap/swap gracefully instead of OOM-killing cc1plus/rustc.
   #   - MemoryMax  = 80%: hard ceiling so runaway builds never starve user.slice,
   #     desktop sessions, SSH, or host services.
   systemd.slices.builders = {
-    description = "CPU- and memory-bounded slice for Nix and distributed compiler daemons";
+    description = "CPU- and memory-bounded slice for Nix builds";
     sliceConfig = {
       CPUQuota = "${toString (halfLogicalCores * 100)}%";
       CPUWeight = 20;
       MemoryHigh = "65%";
       MemoryMax = "80%";
     };
+  };
+
+  # Local-only compiler caches (ccache for Nix tuned C/C++ builds, sccache for
+  # interactive Rust `cargo build` shells; no network L2 / distributed daemons).
+  environment.systemPackages = lib.optionals isNativeX86_64 [
+    pkgs.ccache
+    pkgs.sccache
+  ];
+  environment.variables = lib.mkIf isNativeX86_64 {
+    RUSTC_WRAPPER = "${pkgs.sccache}/bin/sccache";
+    CARGO_INCREMENTAL = "0";
+    SCCACHE_IDLE_TIMEOUT = "3600";
   };
 
   systemd.services.nix-daemon.serviceConfig = {
@@ -210,6 +244,8 @@ in
   systemd.tmpfiles.rules = [
     "d /run/nix-builders 0755 root root -"
     "f /run/nix-builders/machines 0644 root root -"
+  ] ++ lib.optionals isNativeX86_64 [
+    "d /var/cache/ccache 2775 root nixbld -"
   ] ++ lib.optionals (site == "mobile") [
     "d /run/nix-site-cache 0755 root root -"
     "f /run/nix-site-cache/hub 0644 root root - ${defaultMobileHub}.netbird.cloud"
@@ -390,6 +426,7 @@ in
   systemd.services.nix-site-cache-proxy = lib.mkIf (site == "mobile") {
     description = "Loopback TCP proxy routing 127.0.0.1:${toString mobileProxyPort} to nearest site Harmonia hub";
     after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
     serviceConfig = {
       Type = "simple";

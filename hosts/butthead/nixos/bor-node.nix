@@ -145,6 +145,7 @@ in {
     description = "Bor mainnet snapshot fetch+extract (PublicNode PBSS/pebble)";
     conflicts = [ "bor.service" ];
     after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
     unitConfig.RequiresMountsFor = borData;
     serviceConfig = {
       Type = "oneshot";
@@ -192,6 +193,7 @@ in {
     description = "Heimdall mainnet full snapshot fetch+extract (stakepool)";
     conflicts = [ "heimdalld.service" ];
     after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
     unitConfig.RequiresMountsFor = heimdallHome;
     serviceConfig = {
       Type = "oneshot";

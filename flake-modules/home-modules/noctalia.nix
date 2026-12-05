@@ -38,9 +38,7 @@
         (config.programs.niri.enable or false);
 
       # Route noctalia (800+ C++23 TUs via Meson/Ninja) through the host's
-      # shared groupTune unstable scope so it compiles via icecc + L1/L2 ccache
-      # and scales `ninja -j` to `/run/icecc/online-cores` across the fleet
-      # (instead of inputs.noctalia's stock single-host nixpkgs stdenv).
+      # shared groupTune unstable scope for `-march` tuning + local ccache.
       package =
         (pkgs.groupTune.unstable.tune or lib.id)
           inputs.noctalia.packages.${pkgs.stdenv.hostPlatform.system}.default;

@@ -207,6 +207,9 @@
       sops
       ssh-to-age
       rclone
+      # Architecture-independent xterm-ghostty terminfo (~4 KB, zero GUI deps;
+      # buildPackages avoids cross-compiling Ghostty/GTK on armv7l/aarch64 boards).
+      buildPackages.ghostty.terminfo
       # The flake's home-manager is a per-system output with no cross variant, so
       # on a cross-built board (armv7l z-turn) it forces a NATIVE armv7l build for
       # which no builder exists. Use the cross-compilable nixpkgs `home-manager`

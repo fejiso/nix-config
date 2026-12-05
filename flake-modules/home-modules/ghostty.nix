@@ -11,7 +11,8 @@
       font-size = 8;
 /*    background-opacity = 0.8; */
       window-decoration = "none";
-      keybind = if pkgs.stdenv.isLinux then [
+      shell-integration-features = "cursor,sudo,title,ssh-terminfo";
+      keybind = if pkgs.stdenv.hostPlatform.isLinux then [
         "ctrl+shift+c=copy_to_clipboard:mixed"
         "ctrl+shift+v=paste_from_clipboard"
         "shift+enter=csi:13;2u"

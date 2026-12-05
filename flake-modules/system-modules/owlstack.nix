@@ -36,7 +36,7 @@ let
 in
 {
   perSystem = { pkgs, ... }: {
-    packages = lib.optionalAttrs pkgs.stdenv.isLinux ({
+    packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux ({
       owlstack-bridge = mkOwlstackBridgePkg pkgs;
     } // lib.optionalAttrs (builtins.elem pkgs.stdenv.hostPlatform.system [ "x86_64-linux" "aarch64-linux" ]) {
       owlshack = mkOwlshackPkg pkgs;

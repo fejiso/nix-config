@@ -27,7 +27,6 @@
     alsa.enable = true;
     alsa.support32Bit = true;
     pulse.enable = true;
-    jack.enable = true;
 
     # Support high sample rates, default to 192kHz if supported
     extraConfig.pipewire."92-high-sample-rate" = {
@@ -37,6 +36,8 @@
       };
     };
   };
+  # Provide `pw-jack` wrapper on demand instead of deprecated global `jack.enable`.
+  environment.systemPackages = [ pkgs.pipewire.jack ];
 
   # Enable location services
   services.geoclue2.enable = true;

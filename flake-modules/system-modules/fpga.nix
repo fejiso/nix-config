@@ -114,7 +114,7 @@ let
     libxfixes libxcursor libxscrnsaver libxtst
     libxcomposite libxdamage libxt libsm libice
     libxcb libxau libxdmcp libxmu libxpm
-    libGL libGLU freetype fontconfig libpng12 expat dbus.lib
+    libGL libGLU freetype fontconfig libpng expat dbus.lib
     nss nspr cups.lib ncurses5 libusb1 e2fsprogs
   ];
   tdFhs = pkgs.buildFHSEnv {

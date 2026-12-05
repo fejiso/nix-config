@@ -36,7 +36,7 @@ in {
     wine
     
     # Document processing
-    texlive.combined.scheme-full
+    texliveFull
 
     # Music players
     strawberry
