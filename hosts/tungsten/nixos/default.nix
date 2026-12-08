@@ -117,13 +117,16 @@
   system.stateVersion = "25.05";
 
   # Local llama.cpp inference server — Qwen3.5-9B Ultra-Uncensored Heretic (Q6_K + mmproj)
-  # 6.85 GiB weights + 0.86 GiB mmproj = 7.71 GiB -> 100% resident in RTX 3500 Ada
-  # 12 GB VRAM (fitTargetMiB = 2560 reserves headroom for niri/desktop at boot).
+  # 6.85 GiB weights + 0.86 GiB mmproj + ~0.8 GiB 64k DeltaNet KV ≈ 8.5 GiB total,
+  # leaving ~3 GiB free for niri/desktop out of 11.5 GiB VRAM. Pin all layers to
+  # GPU (`fit = false; nGpuLayers = 99`) so restarting while niri is running never
+  # spills layers to CPU.
   services.llama-cpp = {
     enable = true;
     gpuBackend = "cuda";
     cudaArch = "89";
-    fitTargetMiB = 2560;
+    fit = false;
+    nGpuLayers = 99;
     threads = 8;
     threadsBatch = 16;
     cpuAffinity = "0-15";
