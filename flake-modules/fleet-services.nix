@@ -54,7 +54,7 @@
 
     open-webui     = { host = "butthead"; port = 3003;  group = "AI"; description = "LLM chat UI (Ollama + llama.cpp)"; };
     ollama         = { host = "butthead"; port = 11434; group = "AI"; description = "Local models API"; healthPath = "/api/version"; };
-    llama-butthead = { host = "butthead"; port = 8079;  group = "AI"; description = "Inkling 2 Mini (llama.cpp CUDA)"; healthPath = "/health"; };
+    llama-butthead = { host = "butthead"; port = 8079;  group = "AI"; description = "Qwen3.5 9B Heretic (llama.cpp CUDA)"; healthPath = "/health"; };
     comfyui        = { host = "butthead"; port = 8188;  group = "AI"; description = "Image generation"; public = true; };
 
     kopia          = { host = "butthead"; port = 51515; group = "Infra"; description = "Backup server"; scheme = "https"; };
@@ -70,7 +70,7 @@
     # sso = false: Taskwarrior 3 TaskChampion sync API (no browser SSO flow).
     taskchampion = { host = "hierro"; port = 10222; group = "Documents"; description = "Taskwarrior sync server"; public = true; sso = false; };
     openclaw     = { host = "hierro"; port = 3080; group = "AI";         description = "AI assistant gateway"; };
-    llama-hierro = { host = "hierro"; port = 8079; group = "AI";         description = "Inkling 2 Mini (llama.cpp CPU)"; healthPath = "/health"; };
+    llama-hierro = { host = "hierro"; port = 8079; group = "AI";         description = "Qwen4 35B-A3B Heretic (llama.cpp CPU)"; healthPath = "/health"; };
 
     grafana         = { host = "hierro"; port = 3001; group = "Monitoring"; description = "Dashboards"; };
     victoriametrics = { host = "hierro"; port = 8428; group = "Monitoring"; description = "Metrics DB"; healthPath = "/health"; };

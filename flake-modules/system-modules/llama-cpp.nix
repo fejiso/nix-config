@@ -22,9 +22,10 @@
 
       modelFile = "${cfg.modelsDir}/${ggufNameOf cfg.modelUrl}";
       mmprojFile = optionalString (cfg.mmprojUrl != null) "${cfg.modelsDir}/${ggufNameOf cfg.mmprojUrl}";
+      loraFile = optionalString (cfg.loraUrl != null) "${cfg.modelsDir}/${ggufNameOf cfg.loraUrl}";
       draftFile = optionalString (cfg.draftModelUrl != null) "${cfg.modelsDir}/${ggufNameOf cfg.draftModelUrl}";
 
-      effectiveAlias = if cfg.alias != null then cfg.alias else "inkling-2-mini-${hostname}";
+      effectiveAlias = if cfg.alias != null then cfg.alias else "qwen3.5-9b-heretic-${hostname}";
 
       # CPU builds pull from pkgs.cpuTune.unstable (exact -march + local ccache).
       # GPU/CUDA builds use local ccache for both host C/C++ (via
@@ -109,6 +110,7 @@
       fetchItems =
         [ { url = cfg.modelUrl; dest = modelFile; } ]
         ++ optional (cfg.mmprojUrl != null) { url = cfg.mmprojUrl; dest = mmprojFile; }
+        ++ optional (cfg.loraUrl != null) { url = cfg.loraUrl; dest = loraFile; }
         ++ optional (cfg.draftModelUrl != null) { url = cfg.draftModelUrl; dest = draftFile; };
 
       serverArgs =
@@ -124,10 +126,10 @@
           "-ctv" cfg.cacheTypeV
           "--jinja"
           "-fa" "on"
-          "--temp" "1.0"
-          "--top-p" "1.0"
-          "--top-k" "0"
-          "--min-p" "0.0"
+          "--temp" cfg.temp
+          "--top-p" cfg.topP
+          "--top-k" cfg.topK
+          "--min-p" cfg.minP
         ]
         ++ optionals (cfg.threads != null) [
           "--threads" (toString cfg.threads)
@@ -135,6 +137,9 @@
         ]
         ++ optionals (cfg.mmprojUrl != null) [
           "--mmproj" mmprojFile
+        ]
+        ++ optionals (cfg.loraUrl != null) [
+          "--lora-scaled" "${loraFile}:${cfg.loraScale}"
         ]
         ++ optionals (cfg.draftModelUrl != null) (
           [ "--model-draft" draftFile ]
@@ -170,8 +175,8 @@
         alias = mkOption {
           type = types.nullOr types.str;
           default = null;
-          example = "inkling-2-mini-butthead";
-          description = "Model ID advertised by /v1/models (defaults to inkling-2-mini-<hostname>)";
+          example = "qwen3.5-9b-heretic-butthead";
+          description = "Model ID advertised by /v1/models (defaults to qwen3.5-9b-heretic-<hostname>)";
         };
 
         modelsDir = mkOption {
@@ -182,18 +187,53 @@
 
         modelUrl = mkOption {
           type = types.str;
-          # Default to Unsloth Mainline_Support UD-Q4_K_XL on all hosts: CPU-spilled
-          # MoE expert layers get repacked into 8x8 AVX2 GEMM/GEMV kernels (NVFP4 has
-          # no CPU repack kernel and leaves layers 20..23 at 2x-larger Q8_0), while
-          # GPU-resident layers use native CUDA MMQ/MMVQ kernels.
-          default = "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/main/Mainline_Support/Inkling-2-Mini-UD-Q4_K_XL.gguf_file";
+          # Default to Qwen3.5-9B Ultra-Uncensored Heretic Q6_K (6.85 GiB, 0.0241 KL
+          # divergence, hybrid DeltaNet linear attention -> tiny 64k KV cache) so
+          # 12 GB GPUs keep 100% of weights + mmproj + 64k KV in VRAM.
+          default = "https://huggingface.co/llmfan46/Qwen3.5-9B-Ultra-Uncensored-Heretic-GGUF/resolve/main/Qwen3.5-9B-Ultra-Uncensored-Heretic-Q6_K.gguf";
           description = "Hugging Face resolve URL for the primary GGUF model";
         };
 
         mmprojUrl = mkOption {
           type = types.nullOr types.str;
-          default = "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/mmproj-Inkling-2-Mini-Q8_0.gguf";
+          default = "https://huggingface.co/llmfan46/Qwen3.5-9B-Ultra-Uncensored-Heretic-GGUF/resolve/main/Qwen3.5-9B-mmproj-BF16.gguf";
           description = "Optional Hugging Face resolve URL for the multimodal vision projector (mmproj)";
+        };
+
+        loraUrl = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = "Optional Hugging Face resolve URL for a GGUF LoRA adapter (loaded via --lora-scaled)";
+        };
+
+        loraScale = mkOption {
+          type = types.str;
+          default = "1.0";
+          description = "Scale multiplier passed to --lora-scaled <file>:<scale> when loraUrl is set";
+        };
+
+        temp = mkOption {
+          type = types.str;
+          default = "0.7";
+          description = "Default sampling temperature (--temp)";
+        };
+
+        topP = mkOption {
+          type = types.str;
+          default = "0.95";
+          description = "Default top-p nucleus sampling (--top-p)";
+        };
+
+        topK = mkOption {
+          type = types.str;
+          default = "20";
+          description = "Default top-k sampling (--top-k)";
+        };
+
+        minP = mkOption {
+          type = types.str;
+          default = "0.0";
+          description = "Default min-p sampling (--min-p)";
         };
 
         draftModelUrl = mkOption {
@@ -369,11 +409,11 @@
               kver="$(cat /sys/module/nvidia/version 2>/dev/null || true)"
               if [ -n "$kver" ] && [ ! -e "/run/opengl-driver/lib/libcuda.so.$kver" ]; then
                 match_lib=""
-                booted_gfx="$(${pkgs.gawk}/bin/awk '/\/run\/opengl-driver\x27/ {print $NF}' /run/booted-system/etc/tmpfiles.d/graphics-driver.conf 2>/dev/null || true)"
+                booted_gfx="$(${pkgs.gawk}/bin/awk '/\/run\/opengl-driver([[:space:]]|\x27)/ {print $NF}' /run/booted-system/etc/tmpfiles.d/graphics-driver.conf 2>/dev/null || true)"
                 if [ -n "$booted_gfx" ] && [ -e "$booted_gfx/lib/libcuda.so.$kver" ]; then
                   match_lib="$booted_gfx/lib"
                 else
-                  for d in /nix/store/*-nvidia-x11-"$kver"/lib; do
+                  for d in /nix/store/*-nvidia-x11-"$kver"*/lib; do
                     if [ -e "$d/libcuda.so.$kver" ]; then
                       match_lib="$d"
                       break

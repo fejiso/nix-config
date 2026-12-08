@@ -48,10 +48,9 @@
   # applied globally in overlays/default.nix on top of 1.39.7 — see bcachefs-patchz.md)
   hardware.bcachefs-support.enable = true;
 
-  # Local llama.cpp inference server — Inkling 2 Mini (UD-Q4_K_XL + mmproj)
-  # EVGA RTX 3060 12GB (Ampere SM86) + Ryzen 9 5950X (16 physical Zen 3 cores),
-  # native `--fit on` pins attention/KV + fitting MoE layers in GDDR6 VRAM and
-  # spills remaining MoE experts into repacked AVX2 system RAM.
+  # Local llama.cpp inference server — Qwen3.5-9B Ultra-Uncensored Heretic (Q6_K + mmproj)
+  # 6.85 GiB weights + 0.86 GiB mmproj = 7.71 GiB -> 100% resident in EVGA RTX 3060
+  # 12 GB GDDR6 VRAM alongside 64k DeltaNet KV cache.
   services.llama-cpp = {
     enable = true;
     gpuBackend = "cuda";

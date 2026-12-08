@@ -186,10 +186,20 @@
     };
   };
 
-  # Local llama.cpp inference server — Inkling 2 Mini (Unsloth UD-Q4_K_XL + mmproj)
-  # Pure CPU inference (Ryzen 9 3900, 12 physical Zen 2 cores, AVX2 repacked GEMM/GEMV)
+  # Local llama.cpp inference server — Qwen4-35B-A3B Heretic (SMX4_L + V2 DenseOnly
+  # LoRA @ 1.5 + BF16 mmproj; 38.4 GiB fits comfortably in hierro's 128 GB RAM,
+  # ~3.8B active params/token on 12 physical Zen 2 cores).
   services.llama-cpp = {
     enable = true;
+    alias = "qwen4-35b-a3b-heretic-hierro";
+    modelUrl = "https://huggingface.co/synthetic0x/Qwen4-35B-A3B-Heretic-GGUF/resolve/main/Qwen4-35B-A3B-Heretic-SMX4_L.gguf";
+    mmprojUrl = "https://huggingface.co/synthetic0x/Qwen4-35B-A3B-Heretic-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Heretic-BF16.gguf";
+    loraUrl = "https://huggingface.co/synthetic0x/Qwen4-35B-A3B-Heretic-GGUF/resolve/main/Qwen4-35B-A3B-Heretic-V2-DenseOnly.gguf";
+    loraScale = "1.5";
+    temp = "0.7";
+    topP = "0.85";
+    topK = "20";
+    minP = "0.05";
     threads = 12;
     threadsBatch = 24;
   };

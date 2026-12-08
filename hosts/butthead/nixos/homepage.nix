@@ -61,8 +61,8 @@
           { "Ollama" = { href = "http://butthead.netbird.cloud:11434"; description = "Local models API"; }; }
           { "ComfyUI" = { href = "http://butthead.netbird.cloud:8188"; description = "Image generation"; }; }
           { "OpenClaw" = { href = "http://hierro.netbird.cloud:3080"; description = "AI assistant gateway"; }; }
-          { "llama.cpp (butthead)" = { href = "http://butthead.netbird.cloud:8079"; description = "Inkling 2 Mini (CUDA)"; }; }
-          { "llama.cpp (hierro)" = { href = "http://hierro.netbird.cloud:8079"; description = "Inkling 2 Mini (CPU)"; }; }
+          { "llama.cpp (butthead)" = { href = "http://butthead.netbird.cloud:8079"; description = "Qwen3.5 9B Heretic (CUDA)"; }; }
+          { "llama.cpp (hierro)" = { href = "http://hierro.netbird.cloud:8079"; description = "Qwen4 35B-A3B Heretic (CPU)"; }; }
         ];
       }
       {

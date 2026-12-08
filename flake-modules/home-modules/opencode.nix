@@ -9,7 +9,7 @@
 #   sops secrets/zai.yaml
 { config, lib, pkgs, inputs, hostname ? "", ... }:
 let
-  mkLlamaProvider = host: label: {
+  mkLlamaProvider = host: label: modelId: modelName: {
     npm = "@ai-sdk/openai-compatible";
     name = "llama.cpp (${label})";
     options = {
@@ -19,8 +19,8 @@ let
         else "http://${host}.netbird.cloud:8079/v1";
       apiKey = "sk-no-key-required";
     };
-    models."inkling-2-mini-${host}" = {
-      name = "Inkling 2 Mini (${label})";
+    models.${modelId} = {
+      name = "${modelName} (${label})";
       attachment = true;
       reasoning = true;
       tool_call = true;
@@ -83,11 +83,11 @@ in
         # Only the API key needs supplying; pick another GLM with /models.
         provider."zai-coding-plan".options.apiKey =
           "{file:${config.sops.secrets.zai-api-key.path}}";
-        # Local/mesh llama.cpp Inkling 2 Mini servers (uses loopback on the
-        # host itself, NetBird mesh hostname everywhere else).
-        provider."llama-butthead" = mkLlamaProvider "butthead" "butthead · RTX 3060 CUDA";
-        provider."llama-hierro" = mkLlamaProvider "hierro" "hierro · CPU";
-        provider."llama-tungsten" = mkLlamaProvider "tungsten" "tungsten · RTX 3500 Ada CUDA";
+        # Local/mesh llama.cpp servers (uses loopback on the host itself,
+        # NetBird mesh hostname everywhere else).
+        provider."llama-butthead" = mkLlamaProvider "butthead" "butthead · RTX 3060 CUDA" "qwen3.5-9b-heretic-butthead" "Qwen3.5 9B Heretic";
+        provider."llama-hierro" = mkLlamaProvider "hierro" "hierro · CPU" "qwen4-35b-a3b-heretic-hierro" "Qwen4 35B-A3B Heretic";
+        provider."llama-tungsten" = mkLlamaProvider "tungsten" "tungsten · RTX 3500 Ada CUDA" "qwen3.5-9b-heretic-tungsten" "Qwen3.5 9B Heretic";
         lsp = true;
         # /usage — show the z.ai (GLM coding plan) API usage limits. The key is
         # read at runtime from the sops path so nothing secret lands in the

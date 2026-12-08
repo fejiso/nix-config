@@ -576,35 +576,35 @@ in {
           '';
         });
 
-        # llama.cpp v1.1.0 (adds Inkling 2 / Inkling 2 Mini looped MoE + DSpark
-        # speculative decoding; nixpkgs-unstable is still on v1.0.0).
+        # llama.cpp b13083 (adds Qwen4 MoE + engram/PLE + V2 LoRA + Qwen3.5
+        # Gated DeltaNet + Flash Attention looped-bias kernels).
         # Skip build-time ctest and bash-completion binary execution so hierro's
         # Zen 2 nix-builder can cross-microarch compile raptorlake/znver3
         # cpuTune derivations without SIGILL.
         llama-cpp = uprev.llama-cpp.overrideAttrs (finalAttrs: prevAttrs: {
-          version = "1.1.0";
+          version = "13083";
           src = ufinal.fetchFromGitHub {
             owner = "ggml-org";
             repo = "llama.cpp";
-            tag = "v${finalAttrs.version}";
-            hash = "sha256-0O3An2dgjy3HGF6T3ZDiEPwnv26+6B8os7htE6ocG8I=";
+            tag = "b${finalAttrs.version}";
+            hash = "sha256-S66j88vrFdj5N4kXrW43s9CXJtlP+HRk2voP2EUED0g=";
           };
           npmRoot = "ui/apps/chat";
-          npmDepsHash = "sha256-5NCbd2NT4xSo5dCaLndj/FVorm82fUN3iv1BTwurMy4=";
-          # v1.1.0's ggml-cuda.cu includes <nvml.h> (dlopen'd at runtime); only
-          # add cuda_nvml_dev on CUDA builds so CPU derivations stay unchanged.
+          npmDepsHash = "sha256-ogXf1Ay3TnCLbkMcXVHdZhxL3PzJdlMT+RyXpcy/Qrw=";
+          # ggml-cuda.cu includes <nvml.h> (dlopen'd at runtime); only add
+          # cuda_nvml_dev on CUDA builds so CPU derivations stay unchanged.
           buildInputs = (prevAttrs.buildInputs or [ ])
             ++ ufinal.lib.optionals (
               builtins.any (x: ufinal.lib.hasInfix "cudart" (x.pname or x.name or "")) (prevAttrs.buildInputs or [ ])
             ) [ ufinal.cudaPackages.cuda_nvml_dev ];
           preConfigure = ''
             pushd ${finalAttrs.npmRoot}
-            LLAMA_BUILD_NUMBER=12775 npm run build
+            LLAMA_BUILD_NUMBER=13083 npm run build
             popd
           '';
           cmakeFlags = (prevAttrs.cmakeFlags or [ ]) ++ [
-            (ufinal.lib.cmakeFeature "LLAMA_BUILD_NUMBER" "12775")
-            (ufinal.lib.cmakeFeature "LLAMA_BUILD_COMMIT" "bdda036")
+            (ufinal.lib.cmakeFeature "LLAMA_BUILD_NUMBER" "13083")
+            (ufinal.lib.cmakeFeature "LLAMA_BUILD_COMMIT" "866dc60")
           ];
           doCheck = false;
           postInstall = "";
