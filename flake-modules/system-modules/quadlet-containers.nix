@@ -16,7 +16,12 @@ with lib;
 
 let
   # Common container config for media services
+  # userns=keep-id defaults the initial container user to the kept UID (13106),
+  # which prevents LSIO's s6-overlay and /custom-cont-init.d scripts from
+  # creating symlinks in / (owned by 0:0). Start as container root (user = "0")
+  # so s6-overlay initializes cleanly and then drops to PUID/PGID (13106:13100).
   mediaContainerDefaults = {
+    user = "0";
     userns = "keep-id:uid=13106,gid=13100";
     environments = {
       PUID = "13106";
