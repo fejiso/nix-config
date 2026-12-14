@@ -359,7 +359,9 @@ ${lib.concatMapStrings (hub: "      [[Peer ${hub}]]\n        type = TCPClientInt
       DynamicUser = true;
       StateDirectory = "lxmf";
       ExecStartPre = "+${pkgs.coreutils}/bin/ln -sf /etc/lxmf/config /var/lib/lxmf/config";
-      ExecStart = "${pkgs.python3Packages.lxmf}/bin/lxmd -p -s --config /var/lib/lxmf";
+      # Top-level `pkgs.lxmf` sets `propagateRns = true` (whereas
+      # `python3Packages.lxmf` omits `rns` to break a circular dependency).
+      ExecStart = "${pkgs.lxmf}/bin/lxmd -p -s --config /var/lib/lxmf";
       Restart = "always";
       RestartSec = "5";
     };

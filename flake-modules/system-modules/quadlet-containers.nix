@@ -28,6 +28,34 @@ let
     logDriver = "journald";
   };
 
+  # Build a /custom-cont-init.d directory for LinuxServer.io containers that
+  # symlinks legacy paths (/downloads, /tv, /movies, ...) onto a single /data
+  # bind mount. This keeps rename(2)/link(2) on one mount (atomic moves and
+  # hardlinks instead of copy+delete) without changing any in-app DB paths.
+  mkSymlinkInitDir = name: links:
+    pkgs.writeTextFile {
+      name = "quadlet-symlinks-${name}";
+      destination = "/10-media-symlinks.sh";
+      executable = true;
+      text = ''
+        #!/bin/bash
+        set -euo pipefail
+        link_path() {
+          local target="$1"
+          local link="$2"
+          if [ -L "$link" ]; then
+            rm -f "$link"
+          elif [ -d "$link" ]; then
+            rmdir "$link"
+          fi
+          ln -s "$target" "$link"
+        }
+        ${concatStringsSep "\n" (mapAttrsToList (link: target:
+          "link_path ${escapeShellArg target} ${escapeShellArg link}"
+        ) links)}
+      '';
+    };
+
   # Helper to merge container configs
   mkMediaContainer = { image, port, volumes, extraEnv ? {}, extraConfig ? {} }:
     recursiveUpdate {
@@ -71,8 +99,11 @@ in {
             port = 8989;
             volumes = [
               "/var/lib/sonarr:/config:rw"
-              "/mnt/user/download:/downloads:rw"
-              "/mnt/user/Series:/tv:rw"
+              "/mnt/user:/data:rw"
+              "${mkSymlinkInitDir "sonarr" {
+                "/downloads" = "/data/download";
+                "/tv" = "/data/Series";
+              }}:/custom-cont-init.d:ro"
             ];
           };
 
@@ -82,8 +113,11 @@ in {
             port = 7878;
             volumes = [
               "/var/lib/radarr:/config:rw"
-              "/mnt/user/download:/downloads:rw"
-              "/mnt/user/Movies:/movies:rw"
+              "/mnt/user:/data:rw"
+              "${mkSymlinkInitDir "radarr" {
+                "/downloads" = "/data/download";
+                "/movies" = "/data/Movies";
+              }}:/custom-cont-init.d:ro"
             ];
           };
 
@@ -93,8 +127,11 @@ in {
             port = 8686;
             volumes = [
               "/var/lib/lidarr:/config:rw"
-              "/mnt/user/download:/downloads:rw"
-              "/mnt/user/Music:/music:rw"
+              "/mnt/user:/data:rw"
+              "${mkSymlinkInitDir "lidarr" {
+                "/downloads" = "/data/download";
+                "/music" = "/data/Music";
+              }}:/custom-cont-init.d:ro"
             ];
           };
 
@@ -113,8 +150,11 @@ in {
             port = 5299;
             volumes = [
               "/var/lib/lazylibrarian:/config:rw"
-              "/mnt/user/Books:/books:rw"
-              "/mnt/user/download:/downloads:rw"
+              "/mnt/user:/data:rw"
+              "${mkSymlinkInitDir "lazylibrarian" {
+                "/books" = "/data/Books";
+                "/downloads" = "/data/download";
+              }}:/custom-cont-init.d:ro"
             ];
           };
 
@@ -124,8 +164,11 @@ in {
             port = 8080;
             volumes = [
               "/var/lib/sabnzbd:/config:rw"
-              "/mnt/user/download:/downloads:rw"
-              "/mnt/user/downloadtemp/incomplete:/incomplete-downloads:rw"
+              "/mnt/user:/data:rw"
+              "${mkSymlinkInitDir "sabnzbd" {
+                "/downloads" = "/data/download";
+                "/incomplete-downloads" = "/data/downloadtemp/incomplete";
+              }}:/custom-cont-init.d:ro"
             ];
           };
 

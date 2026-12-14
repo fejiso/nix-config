@@ -159,6 +159,15 @@ let
 in
 {
   programs.ssh.knownHosts = knownHostsConfig;
+  # Keep root/nix-daemon SSH builder connections from hanging forever when a
+  # laptop builder (e.g. tungsten) suspends or changes Wi-Fi mid-build:
+  # user ~/.ssh/config doesn't apply to root's nix-daemon.
+  programs.ssh.extraConfig = ''
+    Host *.netbird.cloud
+      ConnectTimeout 5
+      ServerAliveInterval 15
+      ServerAliveCountMax 3
+  '';
 
   # Nix configuration
   nix.settings = {

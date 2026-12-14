@@ -17,8 +17,9 @@
 
   # Always-on TaskChampion client on hierro: sync directly over loopback,
   # reconcile `after:<duration>` chores completed on hookless mobile clients
-  # like Fatto (Android), and stamp `+next` on the true top 3 tasks every 2 min
-  # so Fatto floats them to the top via Taskwarrior's built-in +15.0 +next weight.
+  # like Fatto (Android), and stamp `+next` on the true top 3 tasks plus any
+  # task due today or past due every 2 min so Fatto floats them to the top via
+  # Taskwarrior's built-in +15.0 +next weight.
   programs.taskwarrior-suite = {
     syncServerUrl = "http://127.0.0.1:10222";
     afterReconcile = true;

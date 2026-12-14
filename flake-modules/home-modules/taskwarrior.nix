@@ -190,6 +190,15 @@
         STAMP_NEXT_TOP_N = ${toString suiteCfg.stampNextTopN}
         TASK_BIN = ${builtins.toJSON taskBin}
 
+        def is_due_or_overdue(task: dict, cutoff_utc: datetime.datetime) -> bool:
+            due = task.get("due")
+            if not due:
+                return False
+            try:
+                return parse_tw_utc(due) < cutoff_utc
+            except ValueError:
+                return False
+
         def reconcile_next_top_n(env: dict, top_n: int) -> bool:
             if top_n <= 0:
                 return False
@@ -206,7 +215,10 @@
                 return False
             active = json.loads(exp.stdout) if exp.stdout.strip() else []
             active.sort(key=lambda t: (-float(t.get("urgency", 0.0)), t.get("entry", ""), t.get("uuid", "")))
+            tomorrow_date = datetime.datetime.now().astimezone().date() + datetime.timedelta(days=1)
+            due_cutoff_utc = datetime.datetime.combine(tomorrow_date, datetime.time.min).astimezone().astimezone(datetime.timezone.utc)
             desired = {t["uuid"] for t in active[:top_n] if t.get("uuid")}
+            desired |= {t["uuid"] for t in active if t.get("uuid") and is_due_or_overdue(t, due_cutoff_utc)}
 
             # Also find any pending/waiting task currently carrying +next so
             # deferred/demoted tasks have -next stripped cleanly.
@@ -444,7 +456,7 @@
         stampNextTopN = lib.mkOption {
           type = lib.types.ints.unsigned;
           default = 0;
-          description = "Tag only the top N non-waiting pending tasks (ranked by your custom urgency polynomial) with +next so stock-weight mobile clients like Fatto float them to the top (enable on one always-on host e.g. hierro)";
+          description = "Tag the top N non-waiting pending tasks (ranked by your custom urgency polynomial) plus any task due today or past due with +next so stock-weight mobile clients like Fatto float them to the top (enable on one always-on host e.g. hierro)";
         };
 
         vit = {

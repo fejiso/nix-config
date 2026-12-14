@@ -458,17 +458,6 @@ in {
       };
     });
 
-    # nixpkgs 26.11's python3Packages.lxmf 1.3.1 omits `rns` from its runtime
-    # dependencies, crashing `lxmd` at startup with ModuleNotFoundError: 'RNS'.
-    # Drop when fixed upstream in nixpkgs.
-    pythonPackagesExtensions = (prev.pythonPackagesExtensions or [ ]) ++ [
-      (pyFinal: pyPrev: {
-        lxmf = pyPrev.lxmf.overridePythonAttrs (old: {
-          dependencies = (old.dependencies or [ ]) ++ [ pyFinal.rns ];
-        });
-      })
-    ];
-
     # Baseline no-op tuning scopes (overridden per NixOS host by
     # flake-modules/system/cpu-tune.nix when hardware.cpu.tune.{cpu,group} is set).
     # Unconfigured hosts, cross-compiled targets, and standalone Home Manager
