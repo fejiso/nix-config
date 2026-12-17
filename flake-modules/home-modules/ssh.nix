@@ -6,6 +6,12 @@
       enable = true;
       enableDefaultConfig = false;
 
+      # Emitted before `Include` and all `Host` blocks so older/non-macOS SSH
+      # clients ignore options they don't support.
+      extraOptionOverrides = {
+        IgnoreUnknown = "PubkeyAcceptedAlgorithms,UseKeychain";
+      };
+
       includes = lib.optional (builtins.elem hostname [ "devdesktop" "gravidesktop" "work-laptop" ]) "~/.ssh/config.d/*";
 
       settings = {
