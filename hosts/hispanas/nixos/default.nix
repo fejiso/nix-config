@@ -16,6 +16,8 @@
 
   # Host-specific networking
   networking.hostName = "hispanas";
+  # hispanas is already wired to XiaoPooper via Ethernet; never auto-connect to its Wi-Fi
+  networking.wireless.iwd.noAutoConnectSsids = [ "XiaoPooper" ];
 
   # Intel Core i3-3220 (Ivy Bridge — SSE4.2 + POPCNT + AVX + F16C, no AVX2)
   hardware.cpu.tune = {

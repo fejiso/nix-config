@@ -10,6 +10,16 @@
 let
   failoverCfg = config.networking.wireless.iwd.connectivityFailover;
 in {
+  options.networking.wireless.iwd.noAutoConnectSsids = lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    default = [ ];
+    description = ''
+      SSIDs that should be written with `AutoConnect=false` in `/var/lib/iwd`
+      (so neither iwd nor `iwd-connectivity-failover` will automatically
+      connect to them).
+    '';
+  };
+
   options.networking.wireless.iwd.connectivityFailover = {
     enable = lib.mkOption {
       type = lib.types.bool;
@@ -50,6 +60,7 @@ in {
   # Configure iwd standalone for wireless
   networking.wireless.iwd = {
     enable = true;
+    noAutoConnectSsids = [ "InterPooper" ];
     settings = {
       General = {
         EnableNetworkConfiguration = true;
@@ -96,7 +107,7 @@ in {
 
       os.makedirs("/var/lib/iwd", mode=0o700, exist_ok=True)
 
-      no_autoconnect = {"InterPooper"}
+      no_autoconnect = set(${builtins.toJSON config.networking.wireless.iwd.noAutoConnectSsids})
 
       psk_networks = data.get("psk", {})
       for ssid, passphrase in psk_networks.items():
@@ -112,7 +123,8 @@ in {
               try:
                   with open(target, "r") as f:
                       lines = [line.strip() for line in f]
-                  if expected_line in lines and (auto_connect or "AutoConnect=false" in lines):
+                  has_no_auto = "AutoConnect=false" in lines
+                  if expected_line in lines and (has_no_auto == (not auto_connect)):
                       should_write = False
               except Exception:
                   should_write = True

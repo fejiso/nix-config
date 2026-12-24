@@ -200,7 +200,7 @@ in {
                 "/mnt/user/Music:/music:ro"
                 "/mnt/user/Backups/Emby:/backup:rw"
               ];
-              tmpfses = [ "/run" "/var/run" ];
+              tmpfses = [ "/run" "/var/run" "/mnt/tmp" ];
               environments = {
                 PUID = "0";
                 PGID = "0";
