@@ -33,7 +33,7 @@
     # ── butthead ────────────────────────────────────────────────────────────
     # sso = false: friends + mobile/TV apps use Emby's own auth; forward-auth
     # would break the apps.
-    emby          = { host = "butthead"; port = 8096;  group = "Media";       description = "Media server"; public = true; sso = false; };
+    emby          = { host = "butthead"; port = 8096;  group = "Media";       description = "Media server"; public = true; sso = false; buffering = false; };
     sonarr        = { host = "butthead"; port = 8989;  group = "Media";       description = "TV"; public = true; };
     radarr        = { host = "butthead"; port = 7878;  group = "Media";       description = "Movies"; public = true; };
     lidarr        = { host = "butthead"; port = 8686;  group = "Media";       description = "Music"; public = true; };

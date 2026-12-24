@@ -8,6 +8,7 @@
   users.users.media-podman = {
     isSystemUser = true;
     group = "media-services";
+    extraGroups = [ "render" "video" ];
     uid = 13106;
     home = "/var/lib/media-podman";
     createHome = true;

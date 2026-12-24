@@ -72,6 +72,15 @@
             SSO flow (mobile/desktop apps, APIs, git, webhooks).
           '';
         };
+        buffering = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = ''
+            Whether nginx buffers proxied responses/requests for this vhost.
+            Disable for media streaming servers (e.g. Emby) where buffering
+            stalls HTTP Range seeks and live HLS/transcode streams.
+          '';
+        };
         healthPath = lib.mkOption {
           type = lib.types.str;
           default = "/";

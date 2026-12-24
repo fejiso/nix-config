@@ -206,9 +206,11 @@ in {
                 PGID = "0";
                 UMASK = "002";
                 TZ = "Europe/Dublin";
+                NVIDIA_VISIBLE_DEVICES = "all";
+                NVIDIA_DRIVER_CAPABILITIES = "all";
               };
               autoUpdate = "registry";
-              devices = [ "/dev/dri:/dev/dri" ];
+              devices = [ "/dev/dri:/dev/dri" "nvidia.com/gpu=all" ];
               shmSize = "1024m";
               logDriver = "journald";
             };

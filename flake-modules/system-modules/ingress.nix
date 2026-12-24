@@ -88,7 +88,12 @@ let
               "/" = {
                 proxyPass = "${svc.scheme}://${upstream svc}";
                 proxyWebsockets = true;
-                extraConfig = lib.optionalString svc.sso ''
+                extraConfig = lib.optionalString (!svc.buffering) ''
+                  proxy_buffering off;
+                  proxy_request_buffering off;
+                  proxy_read_timeout 300s;
+                  proxy_send_timeout 300s;
+                '' + lib.optionalString svc.sso ''
                   auth_request /authelia;
                   auth_request_set $redirection_url $upstream_http_location;
                   auth_request_set $authelia_cookie $upstream_http_set_cookie;
