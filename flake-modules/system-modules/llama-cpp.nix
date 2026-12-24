@@ -437,6 +437,40 @@
           };
         };
 
+        # Stop CUDA llama-cpp BEFORE nvidia-suspend/nvidia-hibernate dumps VRAM
+        # (avoids dumping ~8.5 GiB of model weights + active CUDA UVM context
+        # across sleep, which hangs nvidia-open/GSP on wake), then restart on resume.
+        systemd.services.llama-cpp-pre-sleep = mkIf (cfg.gpuBackend == "cuda") {
+          description = "Stop llama.cpp CUDA server before suspend/hibernate";
+          before = [ "sleep.target" "nvidia-suspend.service" "nvidia-hibernate.service" ];
+          wantedBy = [ "sleep.target" ];
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${config.systemd.package}/bin/systemctl stop llama-cpp.service";
+          };
+        };
+
+        systemd.services.llama-cpp-post-sleep = mkIf (cfg.gpuBackend == "cuda") {
+          description = "Restart llama.cpp CUDA server after resume";
+          after = [
+            "suspend.target"
+            "hibernate.target"
+            "hybrid-sleep.target"
+            "suspend-then-hibernate.target"
+            "nvidia-resume.service"
+          ];
+          wantedBy = [
+            "suspend.target"
+            "hibernate.target"
+            "hybrid-sleep.target"
+            "suspend-then-hibernate.target"
+          ];
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = "${config.systemd.package}/bin/systemctl start --no-block llama-cpp.service";
+          };
+        };
+
         # Reachable over the NetBird mesh (and loopback).
         networking.firewall.interfaces.wt0.allowedTCPPorts = [ cfg.port ];
       };

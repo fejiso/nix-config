@@ -38,11 +38,13 @@
   };
 
   # Intel wifi (iwlwifi/iwlmvm) fails to connect with power saving enabled.
-  # Disable power saving at both the NetworkManager and driver level.
+  # NVIDIA open kernel modules on ThinkPad P16 Gen 2 (s2idle / Ada) need
+  # S0ix power management enabled and VRAM dump stored in /var/tmp.
   networking.networkmanager.wifi.powersave = false;
   boot.extraModprobeConfig = ''
     options iwlwifi power_save=0
     options iwlmvm power_scheme=1
+    options nvidia NVreg_EnableS0ixPowerManagement=1 NVreg_TemporaryFilePath=/var/tmp
   '';
 
   # Hybrid graphics: Intel iGPU + NVIDIA RTX 3500 Ada (PRIME render offload)
@@ -85,11 +87,13 @@
   boot.resumeDevice = "/dev/disk/by-uuid/54cc1038-6f3b-49c0-925b-81ad8127d045";
   boot.kernelParams = [ "resume_offset=533760" ];
 
-  # Swap configuration
+  # Swap configuration (40 GiB for reliable hibernation on 32 GiB RAM + VRAM dump).
+  # Note: mkswap-swapfile.service automatically recreates /swapfile if its on-disk
+  # size != `size`, which also changes the btrfs resume_offset above.
   swapDevices = [
     {
       device = "/swapfile";
-      size = 18432; # 18GB in MB
+      size = 40960; # 40GB in MiB
     }
   ];
 
