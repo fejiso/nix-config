@@ -13,7 +13,7 @@ let
         overrideModAttrs = lib.composeExtensions
           (a.overrideModAttrs or (_: _: { }))
           (_finalAttrs: prevAttrs: {
-            preBuild = (prevAttrs.preBuild or "") + ''
+            preBuild = (if (prevAttrs.preBuild or null) == null then "" else prevAttrs.preBuild) + ''
               export GOPROXY=direct
               export GOSUMDB=off
             '';
@@ -178,13 +178,17 @@ let
                 };
                 # Keep CMake+Ninja link jobs bounded to `link=2` so concurrent `ld`
                 # invocations never blow up RAM while allowing multiple Nix builds.
+                # Skip upstream `doCheck` test suites on -march rebuilds: Hydra
+                # already validates these exact sources, while suites like yosys
+                # `test` and ffmpeg FATE burn 30-90+ minutes per nixpkgs bump.
                 parallelPoolPatch = {
+                  doCheck = false;
                   preConfigure = ''
                     if [ -z "''${dontUseCmakeConfigure:-}" ] && command -v ninja >/dev/null 2>&1 && [ -z "''${dontUseNinjaBuild:-}" ]; then
                       prependToVar cmakeFlags "-DCMAKE_JOB_POOLS:STRING=link=2"
                       prependToVar cmakeFlags "-DCMAKE_JOB_POOL_LINK:STRING=link"
                     fi
-                  '' + (old.preConfigure or "");
+                  '' + (if (old.preConfigure or null) == null then "" else old.preConfigure);
                 };
               in
               envPatch // cranePatch // parallelPoolPatch
@@ -405,10 +409,12 @@ in {
       })
       else { };
 
-    # Local bcachefs patches on top of nixpkgs' bcachefs-tools (1.39.7; the
-    # out-of-tree kernel module linuxPackages.*.bcachefs builds from
-    # bcachefs-tools.dkms so it inherits these patches automatically).
-    # Rationale & upstream audit in bcachefs-patchz.md:
+    # Pinned to bcachefs-tools 1.39.7 (vendored in pkgs/bcachefs-tools/) with
+    # local Patches C, F, G applied on top (the out-of-tree kernel module
+    # linuxPackages.*.bcachefs builds from bcachefs-tools.dkms so it inherits
+    # both the 1.39.7 pin and these patches automatically). nixpkgs bumped to
+    # 1.40.2 (100% Rust fs/), which breaks C patches C/F/G — keep 1.39.7 until
+    # F & G are audited/ported to 1.40.x (see bcachefs-patchz.md):
     #   - Patch C (device-remove-dead-stripes): reap degraded+empty stripes in
     #     bch2_stripe_repair() and wake/pace reconcile during device removal.
     #   - Patch F (ec-bound-stripe-reuse): filter mismatched label/algo/redundancy
@@ -419,9 +425,8 @@ in {
     #     move.c no-op sectors_seen counting, and fix copygc.c EC stripe copygc
     #     (ret2=1 positive return abort, can_widen full-stripe head, and
     #     bucket_frag_ratio==0).
-    # Former Patches A & E were merged upstream in 1.39.7 (468334a60a, f820d39953)
-    # and dropped along with the 1.39.6 pin.
-    bcachefs-tools = prev.bcachefs-tools.overrideAttrs (old: {
+    # Former Patches A & E were merged upstream in 1.39.7 (468334a60a, f820d39953).
+    bcachefs-tools = (final.callPackage ../pkgs/bcachefs-tools { }).overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ [
         ./patches/bcachefs-device-remove-dead-stripes.patch
         ./patches/bcachefs-ec-bound-stripe-reuse.patch
