@@ -41,35 +41,48 @@ let
   # `builders.slice` caps combined CPU (50%) and RAM (65% high / 80% max), so
   # running 2–3 derivations concurrently on the big hosts saturates them when
   # one derivation hits a single-threaded straggler or test suite.
+  #
+  # `rank` enforces a strict DAG (`leaves (0) -> tungsten (1) -> butthead (2) -> hierro (3)`):
+  # a host only offloads to strictly higher-ranked builders. Without a DAG,
+  # two hosts building the same derivation concurrently (e.g. butthead + hierro
+  # with buildOnTarget=true on polystack) lock the store path locally and send
+  # the build to each other, deadlocking both inbound nix-daemon workers forever.
   buildHosts = {
+    tungsten = {
+      rank = 1;
+      system = "x86_64-linux";
+      maxJobs = 2;
+      speedFactor = 3;  # Core i7-13850HX (28T, 32 GB)
+      supportedFeatures = [ "kvm" "big-parallel" ];
+    };
     butthead = {
+      rank = 2;
       system = "x86_64-linux";
       maxJobs = 3;
       speedFactor = 4;  # Ryzen 9 5950X (32T, 64 GB)
       supportedFeatures = [ "kvm" "big-parallel" ];
     };
     hierro = {
+      rank = 3;
       system = "x86_64-linux";
       maxJobs = 3;
       speedFactor = 3;  # Ryzen 9 3900 (24T, 128 GB)
       supportedFeatures = [ "kvm" "big-parallel" ];
     };
-    tungsten = {
-      system = "x86_64-linux";
-      maxJobs = 2;
-      speedFactor = 3;  # Core i7-13850HX (28T, 32 GB)
-      supportedFeatures = [ "kvm" "big-parallel" ];
-    };
   };
 
-  # Build list of other hosts (exclude current host)
-  otherHosts = lib.filterAttrs (name: _: name != hostname) buildHosts;
+  myBuildRank = if buildHosts ? ${hostname} then buildHosts.${hostname}.rank else 0;
+
+  # Strictly higher-ranked builders only (acyclic; hierro builds locally).
+  otherHosts = lib.filterAttrs (_: host: host.rank > myBuildRank) buildHosts;
 
   # Site-aware Harmonia binary cache substituters (lib/sites.nix):
   #   - Priority 10: local site hub (or dynamic nearest-hub proxy on `mobile`)
-  #   - Priority 15: other Harmonia hosts in the same site (LAN peers help each other)
   #   - Priority 40: https://cache.nixos.org (default NixOS substituter, always enabled)
   #   - Priority 50: remote site hubs (used only for custom/tuned paths absent upstream)
+  # Only always-on site hubs are listed as static substituters: leaf peers
+  # (e.g. a8/elitedex offline, or snuffles/quicksilver saturated during parallel
+  # pushes) cause Nix to loop 5x per .narinfo once /nix-cache-info has succeeded.
   mkHarmoniaUrl = h: prio: "http://${h}.netbird.cloud:${toString harmoniaPort}?priority=${toString prio}";
   allSiteHubs = lib.mapAttrsToList (_: s: s.hub) siteConfig.sites;
   defaultMobileHub = siteConfig.sites.${siteConfig.mobileDefaultSite}.hub;
@@ -82,14 +95,11 @@ let
       let
         mySite = siteConfig.sites.${site};
         localHub = lib.optional (mySite.hub != hostname) (mkHarmoniaUrl mySite.hub 10);
-        localPeers = map (h: mkHarmoniaUrl h 15) (
-          lib.filter (h: h != hostname && h != mySite.hub) mySite.caches
-        );
         remoteHubs = map (h: mkHarmoniaUrl h 50) (
           lib.filter (h: h != hostname && h != mySite.hub) allSiteHubs
         );
       in
-      localHub ++ localPeers ++ remoteHubs;
+      localHub ++ remoteHubs;
 
   # Pure-Nix RFC 4648 base64 encoder for ASCII strings (avoids IFD).
   # Nix's `/etc/nix/machines` field 8 (`publicHostKey`) expects the base64
@@ -172,8 +182,13 @@ in
   # Nix configuration
   nix.settings = {
     builders-use-substitutes = true;
-    connect-timeout = 1;
-    # connect-timeout=1 already fails fast past *offline* peers; this only
+    # 3s gives NetBird DNS + systemd-resolved enough headroom (1s tripped
+    # "Resolving timed out after 1000 milliseconds" on live peers under load).
+    connect-timeout = 3;
+    # Cut Nix's default 5 retries down to 2 so a hiccuping cache doesn't stall
+    # every .narinfo in a closure.
+    download-attempts = 2;
+    # connect-timeout already fails fast past *offline* peers; this only
     # applies to peers that connected (alive). Keep it generous so a jittery
     # netbird link to butthead doesn't abort a large CUDA NAR mid-transfer
     # (butthead is the sole source for unfree CUDA — no fallback).
@@ -183,7 +198,7 @@ in
     # per NAR, fewer stall-timeouts.
     http-connections = 10;
     fallback = true;
-    narinfo-cache-negative-ttl = 10;
+    narinfo-cache-negative-ttl = 60;
     warn-dirty = false;
     # Match local max-jobs to the host's buildHosts concurrency (3 on butthead/
     # hierro, 2 on tungsten, 1 on smaller hosts); builders.slice caps CPU/RAM.
@@ -247,20 +262,25 @@ in
   # Configure remote builders: NixOS renders the static roster to /etc/nix/machines,
   # while nix-builders-probe filters it every 60s into /run/nix-builders/machines
   # containing only peers currently reachable on TCP :22 over NetBird.
+  # Sink nodes (empty `buildMachines`, i.e. hierro) build locally only.
   nix.buildMachines = buildMachines;
-  nix.settings.builders = lib.mkForce "@/run/nix-builders/machines";
+  nix.distributedBuilds = buildMachines != [ ];
+  nix.settings.builders = lib.mkForce (
+    if buildMachines != [ ] then "@/run/nix-builders/machines" else ""
+  );
 
-  systemd.tmpfiles.rules = [
-    "d /run/nix-builders 0755 root root -"
-    "f /run/nix-builders/machines 0644 root root -"
-  ] ++ lib.optionals isNativeX86_64 [
-    "d /var/cache/ccache 2775 root nixbld -"
-  ] ++ lib.optionals (site == "mobile") [
-    "d /run/nix-site-cache 0755 root root -"
-    "f /run/nix-site-cache/hub 0644 root root - ${defaultMobileHub}.netbird.cloud"
-  ];
+  systemd.tmpfiles.rules =
+    lib.optionals (buildMachines != [ ]) [
+      "d /run/nix-builders 0755 root root -"
+      "f /run/nix-builders/machines 0644 root root -"
+    ] ++ lib.optionals isNativeX86_64 [
+      "d /var/cache/ccache 2775 root nixbld -"
+    ] ++ lib.optionals (site == "mobile") [
+      "d /run/nix-site-cache 0755 root root -"
+      "f /run/nix-site-cache/hub 0644 root root - ${defaultMobileHub}.netbird.cloud"
+    ];
 
-  systemd.services.nix-builders-probe = {
+  systemd.services.nix-builders-probe = lib.mkIf (buildMachines != [ ]) {
     description = "Filter /etc/nix/machines to currently online SSH builders";
     after = [ "network-online.target" "netbird.service" ];
     wants = [ "network-online.target" ];
@@ -292,7 +312,7 @@ in
     };
   };
 
-  systemd.timers.nix-builders-probe = {
+  systemd.timers.nix-builders-probe = lib.mkIf (buildMachines != [ ]) {
     description = "Refresh online Nix remote builders every minute";
     wantedBy = [ "timers.target" ];
     timerConfig = {
@@ -301,12 +321,6 @@ in
       AccuracySec = "10s";
     };
   };
-
-  # Every host distributes its OWN builds to any peer. The mutual-builder
-  # deadlock is prevented on the *inbound* side instead (see nix-ssh below):
-  # a build that arrives over ssh is pinned to build locally and never
-  # re-delegated, so cycles like butthead → lenovix → butthead can't form.
-  nix.distributedBuilds = true;
 
   # Accept inbound remote-build connections on the shared nix-ssh role account.
   # Rolled by hand instead of `nix.sshServe` so the forced command can pin

@@ -95,6 +95,12 @@
     "vm.dirty_background_bytes" = 268435456; # 256 MiB
   };
 
+  # Override base.nix's 80% MemoryMax on user.slice: on butthead, desktop +
+  # rootless Podman services (media-podman, utils-podman) all share user.slice
+  # and routinely sit around ~50 GiB / 62 GiB, causing synchronous reclaim stalls.
+  # ManagedOOMMemoryPressure = "kill" from base.nix still guards against true OOM.
+  systemd.slices."user".sliceConfig.MemoryMax = lib.mkForce "infinity";
+
   # Host-specific networking
   networking.hostName = "butthead";
 

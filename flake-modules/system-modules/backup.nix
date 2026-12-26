@@ -236,12 +236,14 @@ in {
         environment = {
           HOME = "/var/lib/kopia";
         };
-        path = [ kopia pkgs.python3 pkgs.coreutils ];
+        path = [ kopia pkgs.python3 pkgs.coreutils pkgs.gawk ];
         script = let
           ensureClient = h: ''
             echo "Syncing client user: ${h}"
             ${kopia}/bin/kopia server user set backup-user@${h} \
-              --user-password-hash="$USER_HASH"
+              --user-password-hash="$USER_HASH" \
+              || ${kopia}/bin/kopia server user add backup-user@${h} \
+                --user-password-hash="$USER_HASH"
           '';
           clientsList = concatStringsSep "\n" cfg.clients;
         in ''

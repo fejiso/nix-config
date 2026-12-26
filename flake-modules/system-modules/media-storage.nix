@@ -20,12 +20,15 @@ in
   options.services.media-storage.enable = mkEnableOption "media storage (bcachefs pool at /mnt/user)";
 
   config = mkIf cfg.enable {
-    # Download + SnapRAID working directories
+    # Media library & download working directories (owned by media-podman:media-services
+    # so rootless Podman *arr containers + Tdarr + z-247 can all write/import).
     systemd.tmpfiles.rules = [
-      # Download directories with proper permissions
-      "d /mnt/user/download 0775 root media-services -"
-      "d /mnt/user/downloadtemp 0775 root media-services -"
-      "d /mnt/user/downloadtemp/incomplete 0775 root media-services -"
+      "d /mnt/user/Movies 0775 media-podman media-services -"
+      "d /mnt/user/Series 0775 media-podman media-services -"
+      "d /mnt/user/Music 0775 media-podman media-services -"
+      "d /mnt/user/download 0775 media-podman media-services -"
+      "d /mnt/user/downloadtemp 0775 media-podman media-services -"
+      "d /mnt/user/downloadtemp/incomplete 0775 media-podman media-services -"
     ];
 
     # Aggressive VFS caching to keep directory structure in RAM

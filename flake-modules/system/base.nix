@@ -236,6 +236,17 @@
     boot.kernel.sysctl."kernel.sysrq" = 1;
     boot.kernel.sysctl."kernel.dmesg_restrict" = 0;
 
+    # Use BBR + fq fleet-wide so occasional WAN/NetBird packet loss doesn't
+    # collapse outbound TCP throughput. Skip mobile-nixos (old Android vendor
+    # kernels < 4.9) and Xilinx vendor kernels (custom defconfig without BBR).
+    boot.kernelModules = lib.mkIf (!(config ? mobile) && !(lib.elem hostname [ "kr260" "z-turn" ])) [
+      "tcp_bbr"
+    ];
+    boot.kernel.sysctl."net.core.default_qdisc" =
+      lib.mkIf (!(config ? mobile) && !(lib.elem hostname [ "kr260" "z-turn" ])) (lib.mkDefault "fq");
+    boot.kernel.sysctl."net.ipv4.tcp_congestion_control" =
+      lib.mkIf (!(config ? mobile) && !(lib.elem hostname [ "kr260" "z-turn" ])) (lib.mkDefault "bbr");
+
     # Memory management: zswap for hosts with swap, zram for those without
     boot.kernelParams = lib.mkIf (config.swapDevices != []) [
       "zswap.enabled=1"

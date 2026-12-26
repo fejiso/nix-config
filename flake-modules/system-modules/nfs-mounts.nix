@@ -17,16 +17,11 @@ with lib;
       # Enable NFS client support
       services.rpcbind.enable = true;
 
-      # Create mount points
-      systemd.tmpfiles.rules = [
-        "d /mnt/Series 0755 root root -"
-        "d /mnt/Movies 0755 root root -"
-        "d /mnt/Backups 0755 root root -"
-        "d /mnt/Videos 0755 root root -"
-        "d /mnt/Music 0755 root root -"
-        "d /mnt/ROMs 0755 root root -"
-        "d /mnt/downloadtemp 0755 root root -"
-      ];
+      # Do NOT use systemd.tmpfiles `d /mnt/* 0755 root root -` rules here:
+      # systemd creates missing mountpoint directories automatically, whereas
+      # `d` with mode/owner resets ownership on already-mounted paths (clobbering
+      # /mnt/user/{Movies,Series,downloadtemp} through butthead's bind mounts
+      # on every boot/rebuild and triggering NFS automounts on clients).
 
       # NFS mounts
       fileSystems = {
@@ -129,10 +124,6 @@ with lib;
 
     (mkIf config.services.nfs-mounts.hispanas.enable {
       services.rpcbind.enable = true;
-
-      systemd.tmpfiles.rules = [
-        "d /mnt/hispanas 0755 root root -"
-      ];
 
       # hispanas.netbird.cloud (100.107.206.129) bcachefs pool over NetBird
       fileSystems."/mnt/hispanas" = {

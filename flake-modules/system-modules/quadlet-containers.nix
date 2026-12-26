@@ -195,12 +195,13 @@ in {
               publishPorts = [ "8096:8096" ];
               volumes = [
                 "/var/lib/emby:/config:rw"
+                "/var/cache/emby-transcode:/mnt/tmp:rw"
                 "/mnt/user/Movies:/movies:ro"
                 "/mnt/user/Series:/tv:ro"
                 "/mnt/user/Music:/music:ro"
                 "/mnt/user/Backups/Emby:/backup:rw"
               ];
-              tmpfses = [ "/run" "/var/run" "/mnt/tmp" ];
+              tmpfses = [ "/run" "/var/run" ];
               environments = {
                 PUID = "0";
                 PGID = "0";
@@ -292,6 +293,7 @@ in {
         "d /var/lib/sabnzbd 0755 media-podman media-services -"
         "d /var/lib/deluge 0755 media-podman media-services -"
         "d /var/lib/emby 0755 media-podman media-services -"
+        "d /var/cache/emby-transcode 0755 media-podman media-services 1d"
         "d /var/lib/gluetun 0755 media-podman media-services -"
         "d /var/lib/qbittorrent 0755 media-podman media-services -"
       ];
