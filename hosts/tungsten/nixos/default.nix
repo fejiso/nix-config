@@ -121,16 +121,17 @@
   system.stateVersion = "25.05";
 
   # Local llama.cpp inference server — Qwen3.5-9B Ultra-Uncensored Heretic (Q6_K + mmproj)
-  # 6.85 GiB weights + 0.86 GiB mmproj + ~0.8 GiB 64k DeltaNet KV ≈ 8.5 GiB total,
-  # leaving ~3 GiB free for niri/desktop out of 11.5 GiB VRAM. Pin all layers to
-  # GPU (`fit = false; nGpuLayers = 99`) so restarting while niri is running never
-  # spills layers to CPU.
+  # 6.85 GiB weights + 0.86 GiB mmproj + ~0.8 GiB 64k DeltaNet KV ≈ 8.5 GiB total.
+  # Pin all layers to GPU (`fit = false; nGpuLayers = 99`) when active so restarting
+  # never spills layers to CPU, and unload from VRAM after 5 min idle
+  # (`sleepIdleSeconds = 300`) so Niri/Ghostty/external displays aren't starved for VRAM.
   services.llama-cpp = {
     enable = true;
     gpuBackend = "cuda";
     cudaArch = "89";
     fit = false;
     nGpuLayers = 99;
+    sleepIdleSeconds = 300;
     threads = 8;
     threadsBatch = 16;
     cpuAffinity = "0-15";

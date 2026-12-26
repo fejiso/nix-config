@@ -158,6 +158,9 @@
           ++ optionals (cfg.nGpuLayers != null) [ "-ngl" (toString cfg.nGpuLayers) ]
           ++ concatMap (ov: [ "-ot" ov ]) cfg.tensorOverrides
         )
+        ++ optionals (cfg.sleepIdleSeconds != null) [
+          "--sleep-idle-seconds" (toString cfg.sleepIdleSeconds)
+        ]
         ++ cfg.extraArgs;
     in
     {
@@ -352,6 +355,13 @@
           type = types.listOf types.str;
           default = [ ];
           description = "Explicit tensor buffer placement overrides (-ot); leave empty when fit = true";
+        };
+
+        sleepIdleSeconds = mkOption {
+          type = types.nullOr types.ints.positive;
+          default = null;
+          example = 300;
+          description = "Unload model/mmproj/KV from VRAM after N seconds of idleness (--sleep-idle-seconds); automatically reloads on the next inference request";
         };
 
         extraArgs = mkOption {
