@@ -257,6 +257,7 @@ in
   systemd.services.nix-daemon.serviceConfig = {
     Slice = "builders.slice";
     OOMScoreAdjust = 500;
+    Nice = 19;
   };
 
   # Configure remote builders: NixOS renders the static roster to /etc/nix/machines,
@@ -347,7 +348,7 @@ in
       PermitTTY no
       PermitTunnel no
       X11Forwarding no
-      ForceCommand ${config.nix.package.out}/bin/nix-daemon --stdio --option builders ""
+      ForceCommand ${pkgs.coreutils}/bin/nice -n 19 ${config.nix.package.out}/bin/nix-daemon --stdio --option builders ""
     Match All
   '';
 
