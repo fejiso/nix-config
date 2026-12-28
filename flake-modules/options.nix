@@ -16,6 +16,12 @@
       default = { };
       description = "Home-manager module classes, same convention as `nixos`.";
     };
+
+    darwin = lib.mkOption {
+      type = lib.types.lazyAttrsOf lib.types.deferredModule;
+      default = { };
+      description = "nix-darwin module classes, same convention as `nixos`.";
+    };
   };
 
   options.fleet.hosts = lib.mkOption {

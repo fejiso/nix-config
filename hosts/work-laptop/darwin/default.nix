@@ -33,6 +33,13 @@
   # and /run/current-system/sw/bin to fish's PATH.
   programs.fish.enable = true;
 
+  # Rolling-paper Niri-style tiling WM (OmniWM) + shared Niri keybindings (skhd)
+  # + keyboard pointer companion (Shortcat; set pointerApp = "homerow" to swap).
+  services.omniwm = {
+    enable = true;
+    # modMods = [ "ctrl" "alt" ]; # uncomment if you use Option for accented chars
+  };
+
   # macOS system preferences
   system.defaults = {
     dock = {

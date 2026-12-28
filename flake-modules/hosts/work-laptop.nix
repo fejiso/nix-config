@@ -13,6 +13,7 @@
       hostname = "work-laptop";
     };
     modules = [
+      config.flake.modules.darwin.omniwm
       "${inputs.self}/hosts/work-laptop/darwin"
       inputs.home-manager.darwinModules.home-manager
       {
