@@ -469,6 +469,18 @@ let
 
         if agent == "agy":
             cmd = ["agy", "--dangerously-skip-permissions"]
+            has_remote_flag = any(
+                a == "--remote-control" or a.startswith("--remote-control=")
+                for a in agent_args
+            )
+            is_print_mode = any(
+                a in ("-p", "--print", "--prompt")
+                or a.startswith("--print=")
+                or a.startswith("--prompt=")
+                for a in agent_args
+            )
+            if not has_remote_flag and not is_print_mode:
+                cmd.append("--remote-control")
             has_session_flag = any(
                 a in ("-c", "--continue", "--conversation")
                 or a.startswith("--conversation=")
