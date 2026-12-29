@@ -34,6 +34,13 @@
           User = "git";
         };
 
+        # NetBird mesh hosts: map bare hostnames to <host>.netbird.cloud so SSH
+        # and Colmena avoid Hetzner's your-server.de search-domain timeout and
+        # match /etc/ssh/ssh_known_hosts entries.
+        "butthead hierro tungsten blacktop elitedex lenovix hispanas a8 snuffles quicksilver falk1" = {
+          HostName = "%h.netbird.cloud";
+        };
+
         # Legacy embedded devices with old dropbear/openssh servers.
         "192.168.*.* 10.234.234.* 10.123.123.*" = {
           PubkeyAcceptedAlgorithms = "+ssh-rsa";

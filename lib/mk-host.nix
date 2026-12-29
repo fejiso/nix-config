@@ -17,7 +17,7 @@
   homeModules ? [ ],
   homeUser ? "z-247",
   # Colmena deploy target; null for hosts deployed by SD image instead of SSH.
-  targetHost ? name,
+  targetHost ? "${name}.netbird.cloud",
   # Build directly on the target host during `colmena apply` (Option 2 — e.g. fast remote hubs).
   buildOnTarget ? false,
   # Also build flake.images.<name> from hosts/<name>/nixos/sd-image.nix.

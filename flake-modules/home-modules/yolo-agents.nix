@@ -15,6 +15,7 @@ let
     set -euo pipefail
 
     workdir=$(pwd -P)
+    ops_mode=0
     extra_binds=()
     cmd_args=()
 
@@ -24,6 +25,10 @@ let
           shift
           cmd_args+=("$@")
           break
+          ;;
+        --ops)
+          ops_mode=1
+          shift
           ;;
         --ro)
           if [ $# -lt 2 ]; then
@@ -45,12 +50,12 @@ let
             exit 1
           fi
           p=$(realpath -s -m -- "$2")
-          extra_binds+=(--bind "$p" "$p")
+          extra_binds+=(--bind "$p" "$p" --ro-bind-try "$p/.git/hooks" "$p/.git/hooks")
           shift 2
           ;;
         --rw=*)
           p=$(realpath -s -m -- "''${1#--rw=}")
-          extra_binds+=(--bind "$p" "$p")
+          extra_binds+=(--bind "$p" "$p" --ro-bind-try "$p/.git/hooks" "$p/.git/hooks")
           shift
           ;;
         *)
@@ -61,7 +66,7 @@ let
     done
 
     if [ "''${#cmd_args[@]}" -eq 0 ]; then
-      echo "Usage: bwrap-yolo [--ro <dir>]... [--rw <dir>]... [--] <command> [args...]" >&2
+      echo "Usage: bwrap-yolo [--ops] [--ro <dir>]... [--rw <dir>]... [--] <command> [args...]" >&2
       exit 1
     fi
 
@@ -78,6 +83,10 @@ let
       "$HOME/.claude" \
       "$HOME/.gemini" \
       "$HOME/.codex" \
+      "$HOME/.cargo/registry" \
+      "$HOME/.cargo/git" \
+      "$HOME/.cache/sccache" \
+      "$HOME/.cache/nix" \
       "$state_base"
 
     # Expose only the specific LLM provider API key targets referenced by
@@ -96,6 +105,88 @@ let
         fi
       done
     done
+
+    ops_binds=()
+    workdir_git_binds=(
+      --ro-bind-try "$workdir/.git/hooks" "$workdir/.git/hooks"
+      --ro-bind-try "$workdir/.git/config" "$workdir/.git/config"
+    )
+    if [ "$ops_mode" -eq 1 ]; then
+      # In --ops mode, keep .git/hooks read-only across all RW repos while leaving
+      # .git/config writable for branch upstream tracking and remote URL normalization.
+      workdir_git_binds=(
+        --ro-bind-try "$workdir/.git/hooks" "$workdir/.git/hooks"
+      )
+
+      # Recover a live SSH_AUTH_SOCK that actually holds unlocked identities (ssh-add -l == 0),
+      # falling back to any responsive agent (rc == 1) when Zellij holds a dead stale socket.
+      agent_state() {
+        local sock="$1"
+        [ -n "$sock" ] && [ -S "$sock" ] || return 2
+        local rc=0
+        SSH_AUTH_SOCK="$sock" ssh-add -l >/dev/null 2>&1 || rc=$?
+        return "$rc"
+      }
+
+      if ! agent_state "''${SSH_AUTH_SOCK:-}"; then
+        cand_socks=()
+        if [ -n "''${SSH_AUTH_SOCK:-}" ]; then
+          cand_socks+=("$SSH_AUTH_SOCK")
+        fi
+        short_host=$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo "")
+        if [ -n "$short_host" ] && [ -r "$HOME/.keychain/$short_host-sh" ]; then
+          kc_sock=$(sed -n 's/^SSH_AUTH_SOCK=\([^;]*\);.*/\1/p' "$HOME/.keychain/$short_host-sh" | head -n1)
+          if [ -n "$kc_sock" ]; then
+            cand_socks+=("$kc_sock")
+          fi
+        fi
+        for s in "$HOME/.ssh/agent"/* /tmp/ssh-*/agent.* "/run/user/$(id -u)/ssh-agent"; do
+          if [ -S "$s" ]; then
+            cand_socks+=("$s")
+          fi
+        done
+
+        picked_sock=""
+        fallback_sock=""
+        for s in "''${cand_socks[@]}"; do
+          rc=0
+          agent_state "$s" || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            picked_sock="$s"
+            break
+          elif [ "$rc" -eq 1 ] && [ -z "$fallback_sock" ]; then
+            fallback_sock="$s"
+          fi
+        done
+        if [ -n "$picked_sock" ]; then
+          export SSH_AUTH_SOCK="$picked_sock"
+        elif [ -n "$fallback_sock" ]; then
+          export SSH_AUTH_SOCK="$fallback_sock"
+        fi
+      fi
+
+      ops_binds+=(
+        --ro-bind-try /etc/ssh /etc/ssh
+        --ro-bind-try "$HOME/.ssh/config" "$HOME/.ssh/config"
+        --bind-try "$HOME/.ssh/known_hosts" "$HOME/.ssh/known_hosts"
+        --ro-bind-try "$HOME/.ssh/agent" "$HOME/.ssh/agent"
+        --ro-bind-try "/run/user/$(id -u)/ssh-agent" "/run/user/$(id -u)/ssh-agent"
+        --ro-bind-try "$HOME/.keychain" "$HOME/.keychain"
+      )
+      if [ -n "''${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ]; then
+        ops_binds+=(--ro-bind-try "$SSH_AUTH_SOCK" "$SSH_AUTH_SOCK")
+      fi
+
+      for repo in poly_frame polystack polyboh nix-config nix-config-private; do
+        repo_dir=$(realpath -s -m -- "$HOME/dev/$repo")
+        if [ -d "$repo_dir" ] && [ "$repo_dir" != "$workdir" ]; then
+          ops_binds+=(
+            --bind "$repo_dir" "$repo_dir"
+            --ro-bind-try "$repo_dir/.git/hooks" "$repo_dir/.git/hooks"
+          )
+        fi
+      done
+    fi
 
     bwrap_args=(
       # 1. Isolate mount, user, IPC, UTS, and cgroup namespaces; keep PID & network shared
@@ -117,10 +208,13 @@ let
       --ro-bind-try /lib64 /lib64
       --ro-bind-try /nix /nix
       --ro-bind-try /run/current-system /run/current-system
-      # 4. Network & TLS requirements
+      --ro-bind-try /run/systemd/resolve /run/systemd/resolve
+      --ro-bind-try /run/opengl-driver /run/opengl-driver
+      # 4. Network, Nix daemon config & TLS requirements
       --ro-bind /etc/resolv.conf /etc/resolv.conf
       --ro-bind-try /etc/hosts /etc/hosts
       --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
+      --ro-bind-try /etc/nix /etc/nix
       --ro-bind-try /etc/ssl /etc/ssl
       --ro-bind-try /etc/ca-certificates /etc/ca-certificates
       --ro-bind-try /etc/pki /etc/pki
@@ -131,8 +225,14 @@ let
       --tmpfs "$HOME"
       # 6. Re-bind only agent state/auth, yolo state/hooks, & read-only gitconfig
       --ro-bind-try "$HOME/.gitconfig" "$HOME/.gitconfig"
+      --ro-bind-try "$HOME/.config/git" "$HOME/.config/git"
+      --ro-bind-try "$HOME/.config/nix" "$HOME/.config/nix"
       --ro-bind-try "$HOME/.local/bin" "$HOME/.local/bin"
       --bind-try "$state_base" "$state_base"
+      --bind-try "$HOME/.cargo/registry" "$HOME/.cargo/registry"
+      --bind-try "$HOME/.cargo/git" "$HOME/.cargo/git"
+      --bind-try "$HOME/.cache/sccache" "$HOME/.cache/sccache"
+      --bind-try "$HOME/.cache/nix" "$HOME/.cache/nix"
       --bind-try "$HOME/.kimi" "$HOME/.kimi"
       --bind-try "$HOME/.config/opencode" "$HOME/.config/opencode"
       --bind-try "$HOME/.local/share/opencode" "$HOME/.local/share/opencode"
@@ -148,11 +248,11 @@ let
       --bind-try "$HOME/.gemini" "$HOME/.gemini"
       --bind-try "$HOME/.codex" "$HOME/.codex"
       "''${secret_binds[@]}"
-      # 7. Mount ONLY current project directory RW (with .git/hooks & .git/config protected)
+      # 7. Mount current project directory RW (with .git/hooks & .git/config protected)
       --bind "$workdir" "$workdir"
-      --ro-bind-try "$workdir/.git/hooks" "$workdir/.git/hooks"
-      --ro-bind-try "$workdir/.git/config" "$workdir/.git/config"
-      # 8. Extra user-specified RO/RW mounts
+      "''${workdir_git_binds[@]}"
+      # 8. Extra user-specified RO/RW mounts & --ops mounts
+      "''${ops_binds[@]}"
       "''${extra_binds[@]}"
       --chdir "$workdir"
     )
@@ -534,6 +634,7 @@ let
         resurrect = False
         in_command_pane = False
         no_zellij = False
+        ops_mode = False
 
         bwrap_flags: list[str] = []
         extra_dirs: list[str] = []
@@ -565,6 +666,12 @@ let
                 no_zellij = True
                 i += 1
                 continue
+            elif arg == "--ops":
+                if not ops_mode:
+                    ops_mode = True
+                    bwrap_flags.append("--ops")
+                i += 1
+                continue
             elif arg in ("--ro", "--rw"):
                 if i + 1 >= len(raw_argv):
                     print(f"yolo-{agent}: {arg} requires a path", file=sys.stderr)
@@ -586,6 +693,11 @@ let
                 i += 1
 
         workdir = os.path.realpath(os.getcwd())
+        if ops_mode:
+            for repo in ("poly_frame", "polystack", "polyboh", "nix-config", "nix-config-private"):
+                rp = os.path.realpath(os.path.expanduser(f"~/dev/{repo}"))
+                if os.path.isdir(rp) and rp != workdir and rp not in extra_dirs:
+                    extra_dirs.append(rp)
         root = state_root()
         in_zellij = bool(os.environ.get("ZELLIJ"))
         has_zellij = bool(shutil.which("zellij"))
