@@ -214,6 +214,8 @@ let
       --ro-bind /etc/resolv.conf /etc/resolv.conf
       --ro-bind-try /etc/hosts /etc/hosts
       --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
+      --ro-bind-try /etc/passwd /etc/passwd
+      --ro-bind-try /etc/group /etc/group
       --ro-bind-try /etc/nix /etc/nix
       --ro-bind-try /etc/ssl /etc/ssl
       --ro-bind-try /etc/ca-certificates /etc/ca-certificates
