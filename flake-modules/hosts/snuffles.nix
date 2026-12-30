@@ -11,6 +11,7 @@ import ../../lib/mk-host.nix {
     config.flake.modules.nixos.adsb-readsb
     config.flake.modules.nixos.adsb-feeders
     config.flake.modules.nixos.network-watchdog
+    config.flake.modules.nixos.polystack
   ];
   homeModules = [
     config.flake.modules.homeManager.default

@@ -10,6 +10,7 @@
 }: {
   imports = [
     ./hardware-configuration.nix
+    ./polystack.nix
   ];
 
   services.network-watchdog.enable = true;

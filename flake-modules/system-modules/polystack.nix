@@ -26,7 +26,8 @@
     options.services.polystack.instances = lib.mkOption {
       type = lib.types.attrsOf (lib.types.submodule {
         config.package = lib.mkDefault (
-          pkgs.groupTune.tune inputs.polystack.packages.${pkgs.stdenv.hostPlatform.system}.default
+          ((pkgs.groupTune or { }).tune or lib.id)
+            inputs.polystack.packages.${pkgs.stdenv.hostPlatform.system}.default
         );
       });
     };

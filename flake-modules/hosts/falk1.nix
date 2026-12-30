@@ -7,6 +7,7 @@ import ../../lib/mk-host.nix {
   modules = [
     config.flake.modules.nixos.embedded
     config.flake.modules.nixos.mesh
+    config.flake.modules.nixos.polystack
   ];
   homeModules = [
     config.flake.modules.homeManager.cli-minimal

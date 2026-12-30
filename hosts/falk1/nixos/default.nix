@@ -9,6 +9,7 @@
 }: {
   imports = [
     ./hardware-configuration.nix
+    ./polystack.nix
   ];
 
   networking.hostName = "falk1";
