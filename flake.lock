@@ -570,11 +570,11 @@
     "polyboh": {
       "flake": false,
       "locked": {
-        "lastModified": 1798711854,
-        "narHash": "sha256-WZCgF4VEF3Yv0AhfVnf4niKDlD2/9F444E2sQcurk9Y=",
+        "lastModified": 1798726698,
+        "narHash": "sha256-Sxoa5aWaHkaUPmTATKW6JJC8r2GaZNEk24HcfFTgTVM=",
         "ref": "refs/heads/main",
-        "rev": "941999c52b5e919993c30c7cbcde7344efa368e2",
-        "revCount": 34,
+        "rev": "f5030f9e9612902b84aa9feb0d50d5c0d99e81e5",
+        "revCount": 35,
         "type": "git",
         "url": "ssh://forgejo@hierro.netbird.cloud:2222/fer/polyboh.git"
       },
@@ -590,11 +590,11 @@
         "polyboh": "polyboh"
       },
       "locked": {
-        "lastModified": 1798711855,
-        "narHash": "sha256-fLbxCBe9+YzKLlMsA66NF3+usVkkL0Lvgomkq26RaaM=",
+        "lastModified": 1798728424,
+        "narHash": "sha256-RqFqaJdKbPLwX1npU2mu2IzjTXXudDhM0yxTJJNbtYs=",
         "ref": "refs/heads/main",
-        "rev": "062c3164ae6e42a5c30b239138afb04864eec202",
-        "revCount": 121,
+        "rev": "7df9827bd0dc6f29ff4287ea599670b2ba872045",
+        "revCount": 122,
         "type": "git",
         "url": "ssh://forgejo@hierro.netbird.cloud:2222/fer/polystack.git"
       },

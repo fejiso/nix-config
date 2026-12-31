@@ -130,6 +130,18 @@ in
     loadCredentials = [ "POLYMARKET_PRIVATE_KEY:${config.sops.secrets.polymarket_private_key.path}" ];
   };
 
+  # Dedicated Polymarket daily weather trading instance (`polystack-weather.service`),
+  # running dual paper arms (`weather_snipe` + `weather_vector`) across all 17 cities.
+  services.polystack.instances.weather = {
+    enable = true;
+    mode = "trade";
+    configFile = "${inputs.polystack}/config/fleet.toml";
+    host = "hierro-weather";
+    loadCredentials = [
+      "TELEGRAM_BOT_TOKEN:${config.sops.secrets.polystack_telegram_bot_token.path}"
+    ];
+  };
+
   # Dedicated seismic trading + in-house waveform ML/W-phase instance
   # (`polystack-quake.service`), isolated from `polystack-main.service`.
   services.polystack.instances.quake = {
