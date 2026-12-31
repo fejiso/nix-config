@@ -590,11 +590,11 @@
         "polyboh": "polyboh"
       },
       "locked": {
-        "lastModified": 1798654876,
-        "narHash": "sha256-47u1642EpMcPeTcHllVfIFDa2TjjwMl3CTmkWdli6NY=",
+        "lastModified": 1798710212,
+        "narHash": "sha256-0/jUiHct7sTBO6nZ0/+n26O/EuiuQoRexeOr8RMQUvM=",
         "ref": "refs/heads/main",
-        "rev": "8beef2e7d7fbb231632f291cc5d8fbd7d5bff59c",
-        "revCount": 119,
+        "rev": "7d672c75d3bf8439425eb3045d4d78df8d14949f",
+        "revCount": 120,
         "type": "git",
         "url": "ssh://forgejo@hierro.netbird.cloud:2222/fer/polystack.git"
       },
