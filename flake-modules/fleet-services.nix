@@ -61,7 +61,8 @@
     homepage       = { host = "butthead"; port = 3002;  group = "Infra"; description = "Dashboard"; };
     restic-rest    = { host = "butthead"; port = 8000;  group = "Infra"; description = "Restic REST server"; };
     home-assistant = { host = "butthead"; port = 8123;  group = "Infra"; description = "HAOS VM"; };
-    soundcork      = { host = "butthead"; port = 8005;  group = "Infra"; description = "Bose SoundTouch"; };
+    soundcork         = { host = "butthead"; port = 8005;  group = "Infra";      description = "Bose SoundTouch"; };
+    polystack-monitor = { host = "butthead"; port = 8484;  group = "Monitoring"; description = "Polystack fleet, markets & weather monitor"; healthPath = "/api/overview"; };
 
     # ── hierro ──────────────────────────────────────────────────────────────
     # sso = false: git over HTTP(S).

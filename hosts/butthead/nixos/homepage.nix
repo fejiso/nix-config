@@ -67,6 +67,7 @@
       }
       {
         "Monitoring" = [
+          { "Polystack Monitor" = { href = "http://butthead.netbird.cloud:8484"; description = "Fleet data flows, markets & weather"; }; }
           { "Grafana" = { href = "http://hierro.netbird.cloud:3001"; description = "Dashboards"; }; }
           { "Gatus" = { href = "http://hierro.netbird.cloud:8080"; description = "Uptime"; }; }
           { "VictoriaMetrics" = { href = "http://hierro.netbird.cloud:8428/vmui"; description = "Metrics DB"; }; }
